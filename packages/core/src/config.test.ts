@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest';
+
+import { loadConfig } from './config.js';
+import { ErrorCode, isAppError } from './errors.js';
+
+const VALID_ENV = {
+  NODE_ENV: 'test',
+  LOG_LEVEL: 'debug',
+  APP_DOMAIN: 'localhost',
+  POSTGRES_USER: 'berkasly',
+  POSTGRES_PASSWORD: 'database-password',
+  POSTGRES_DB: 'berkasly_test',
+  DATABASE_URL: 'postgresql://berkasly:database-password@localhost:5432/berkasly_test',
+  REDIS_URL: 'redis://localhost:6379',
+  GOTENBERG_URL: 'http://localhost:3000',
+  DATA_DIR: '/tmp/berkasly-test/data',
+  WORK_DIR: '/tmp/berkasly-test/work',
+  MIN_FREE_DISK_MB: '2048',
+  OWNER_EMAIL: 'owner@example.com',
+  OWNER_PASSWORD_HASH: '$argon2id$v=19$m=65536,t=3,p=4$c2FsdA$aGFzaA',
+  SESSION_SECRET: '12345678901234567890123456789012',
+  SESSION_TTL_DAYS: '7',
+  MAX_UPLOAD_MB: '100',
+  MAX_BATCH_FILES: '10',
+  MAX_PDF_PAGES: '500',
+  MAX_IMAGE_MEGAPIXELS: '100',
+  ZIP_MAX_ENTRIES: '1000',
+  ZIP_MAX_RATIO: '100',
+  ZIP_MAX_TOTAL_MB: '1024',
+  UPLOAD_TTL_HOURS: '24',
+  OUTPUT_TTL_HOURS: '24',
+  FAILED_ARTIFACT_TTL_HOURS: '1',
+  CLEANUP_INTERVAL_MINUTES: '10',
+  HEAVY_SLOTS: '1',
+  LIGHT_CONCURRENCY: '2',
+  TIMEOUT_DOC_TO_PDF_S: '120',
+  TIMEOUT_PDF_COMPRESS_S: '180',
+  TIMEOUT_IMAGE_S: '60',
+  TIMEOUT_TARGET_SIZE_S: '240'
+} as const;
+
+describe('loadConfig', () => {
+  it('validates and coerces the supported environment', () => {
+    const config = loadConfig(VALID_ENV);
+
+    expect(config.NODE_ENV).toBe('test');
+    expect(config.MAX_UPLOAD_MB).toBe(100);
+    expect(config.MAX_IMAGE_MEGAPIXELS).toBe(100);
+    expect(config.SESSION_SECRET).toBe(VALID_ENV.SESSION_SECRET);
+  });
+
+  it('uses safe defaults for optional runtime settings', () => {
+    const environment: Record<string, string | undefined> = { ...VALID_ENV };
+    environment.NODE_ENV = undefined;
+    environment.LOG_LEVEL = undefined;
+
+    const config = loadConfig(environment);
+
+    expect(config.NODE_ENV).toBe('development');
+    expect(config.LOG_LEVEL).toBe('info');
+  });
+
+  it('fails with field names and no secret values when env is invalid', () => {
+    const environment = { ...VALID_ENV, SESSION_SECRET: 'short', MAX_UPLOAD_MB: '0' };
+
+    try {
+      loadConfig(environment);
+      expect.fail('loadConfig should reject invalid environment');
+    } catch (error) {
+      expect(isAppError(error)).toBe(true);
+      if (!isAppError(error)) {
+        throw error;
+      }
+      expect(error.code).toBe(ErrorCode.VALIDATION_FAILED);
+      expect(error.message).toContain('SESSION_SECRET');
+      expect(error.message).toContain('MAX_UPLOAD_MB');
+      expect(error.message).not.toContain('short');
+    }
+  });
+});
