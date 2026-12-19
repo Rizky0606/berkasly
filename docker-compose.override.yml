@@ -1,0 +1,24 @@
+# Hanya untuk DEV LOKAL (dimuat otomatis oleh `docker compose`). JANGAN dipakai di produksi:
+# di VPS selalu jalankan `docker compose -f docker-compose.yml ...` (lihat docs/DEPLOYMENT.md §3).
+#
+# Tujuan: menjalankan postgres, redis, gotenberg di Docker sementara web & worker dijalankan lewat `pnpm dev`.
+# Port hanya di-bind ke localhost.
+
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+
+  redis:
+    ports:
+      - "127.0.0.1:6379:6379"
+
+  gotenberg:
+    ports:
+      - "127.0.0.1:3001:3000"
+
+# Dev: jaringan internal dibuat bisa dijangkau dari host lewat port di atas.
+# Gunakan: docker compose up -d postgres redis gotenberg
+# .env dev: DATABASE_URL=postgresql://berkasly:...@localhost:5432/berkasly
+#           REDIS_URL=redis://localhost:6379
+#           GOTENBERG_URL=http://localhost:3001

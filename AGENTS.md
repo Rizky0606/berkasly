@@ -47,6 +47,7 @@ ClamAV daemon, AI features, NestJS terpisah, microservices.
 | Test | `docs/TESTING.md` |
 | Deploy & operasi | `docs/DEPLOYMENT.md` |
 | Keputusan arsitektur | `docs/DECISIONS.md` |
+| Prompt sesi kerja (untuk pemilik proyek) | `docs/PROMPTS.md` |
 
 ## 4. Perintah
 

@@ -234,7 +234,7 @@ processor(job)
 `UNSUPPORTED_TYPE`, `TYPE_MISMATCH`, `FILE_TOO_LARGE`, `TOO_MANY_FILES`, `TOO_MANY_PAGES`, `IMAGE_TOO_LARGE`, `CORRUPT_FILE`,
 `PASSWORD_PROTECTED`, `ENGINE_UNAVAILABLE`, `ENGINE_FAILED`, `TIMEOUT`, `OUTPUT_INVALID`, `CANCELLED`, `NOT_FOUND`,
 `UNAUTHORIZED`, `FORBIDDEN`, `RATE_LIMITED`, `VALIDATION_FAILED`, `INTERNAL`.
-Peringatan (bukan error): `TARGET_NOT_REACHED`, `NO_SIZE_REDUCTION`, `FIDELITY_MAY_DIFFER`, `METADATA_NOT_REMOVED`.
+Peringatan (bukan error): `TARGET_NOT_REACHED`, `NO_SIZE_REDUCTION`, `FIDELITY_MAY_DIFFER`, `METADATA_NOT_REMOVED`, `FILE_FAILED`.
 
 ## 3. Script root `package.json`
 
@@ -250,6 +250,8 @@ Peringatan (bukan error): `TARGET_NOT_REACHED`, `NO_SIZE_REDUCTION`, `FIDELITY_M
     "db:migrate": "pnpm --filter @berkasly/db prisma migrate dev",
     "db:deploy": "pnpm --filter @berkasly/db prisma migrate deploy",
     "db:studio": "pnpm --filter @berkasly/db prisma studio",
+    "db:seed": "pnpm --filter @berkasly/db seed",
+    "cleanup:run": "pnpm --filter worker cleanup:run",
     "corpus:check": "tsx tools/corpus-check.ts"
   }
 }

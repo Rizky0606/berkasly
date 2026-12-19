@@ -1,3 +1,91 @@
+# DECISIONS (ADR Log)
+
+Format: **Status** (Diusulkan / Diterima / Digantikan) · **Konteks** · **Keputusan** · **Konsekuensi**.
+Tambahkan ADR baru di bagian bawah; jangan menghapus yang lama (tandai *Digantikan oleh ADR-xxxx*).
+
+---
+
+## ADR-0001 — Monorepo pnpm workspaces
+**Status:** Diterima · 2026-12-19
+**Konteks:** Web, worker, dan logika domain berbagi kontrak (Zod, tipe, adapter). Pengembang tunggal.
+**Keputusan:** Satu repo dengan `apps/web`, `apps/worker`, `packages/core`, `packages/db`.
+**Konsekuensi:** Tipe dan kontrak dibagi tanpa publish package; build/test dikelola dari satu root. Arah dependensi dijaga (C-09).
+
+## ADR-0002 — Next.js saja untuk web + API (tanpa NestJS terpisah)
+**Status:** Diterima · 2026-12-19
+**Konteks:** Aplikasi single-owner dengan API kecil; NestJS menambah service dan boilerplate.
+**Keputusan:** Route handler Next.js (runtime Node) sebagai API; logika domain di `packages/core` sehingga mudah dipindah ke service terpisah.
+**Konsekuensi:** Lebih sedikit container. Jika API membesar atau butuh proses terpisah, ekstrak `packages/core` ke service tanpa mengubah kontrak.
+
+## ADR-0003 — BullMQ + Redis untuk antrean
+**Status:** Diterima · 2026-12-19
+**Konteks:** Konversi berat tidak boleh berjalan di request web; butuh retry, concurrency, dan pembatalan.
+**Keputusan:** BullMQ dengan dua antrean (`heavy`, `light`) dan semaphore in-process untuk engine berat.
+**Alternatif:** `pg-boss` (tanpa Redis). Dipertimbangkan bila ingin menghapus Redis; Redis tetap dipakai untuk rate limit.
+**Konsekuensi:** Satu service tambahan (ringan). Rekonsiliasi DB↔antrean diperlukan saat start (M0-10).
+
+## ADR-0004 — Sharp untuk gambar; Rust ditunda
+**Status:** Diterima · 2026-12-19
+**Konteks:** libvips (di balik Sharp) sudah cepat dan memiliki dukungan codec luas. Rust menambah toolchain, build ARM64, dan service.
+**Keputusan:** Gunakan Sharp. Adapter berbasis interface memungkinkan Rust ditambahkan nanti hanya bila benchmark (M5-01) menunjukkan keuntungan terukur.
+**Konsekuensi:** Stack lebih sederhana. Jika ingin belajar Rust, lakukan sebagai proyek terpisah/eksperimen, bukan syarat MVP.
+
+## ADR-0005 — PDF: Ghostscript + QPDF + Poppler (tanpa PDFium/Rust)
+**Status:** Diterima · 2026-12-19
+**Konteks:** Kebutuhan MVP: kompres, merge/split/rotate/extract/reorder, render ke gambar, thumbnail.
+**Keputusan:** Ghostscript (kompres), QPDF (manipulasi & validasi), Poppler `pdftoppm`/`pdfinfo` (render & info). Preview di klien memakai PDF.js.
+**Konsekuensi:** Semua tersedia sebagai paket Debian/Ubuntu ARM64. **Lisensi:** Ghostscript AGPL — aman untuk penggunaan pribadi; tinjau ulang bila layanan dibuka untuk pihak lain (G-05).
+
+## ADR-0006 — Gotenberg untuk Office → PDF
+**Status:** Diterima · 2026-12-19
+**Konteks:** LibreOffice headless sulit dikelola langsung (profil, hang, konkurensi).
+**Keputusan:** Gotenberg (image resmi multi-arch) sebagai service internal, 1 request bersamaan, restart periodik LibreOffice.
+**Konsekuensi:** Kualitas fidelity bergantung font terpasang; dokumen font kustom (M1-09). Daftar format/flag diverifikasi pada versi yang dipakai.
+
+## ADR-0007 — Penyimpanan lokal di balik `StorageDriver`
+**Status:** Diterima · 2026-12-19
+**Konteks:** Single VPS, retensi singkat, tanpa kebutuhan CDN.
+**Keputusan:** Volume lokal privat; semua akses lewat interface `StorageDriver` dengan perlindungan path traversal.
+**Konsekuensi:** Sederhana dan privat. Migrasi ke S3/R2 hanya implementasi driver baru.
+
+## ADR-0008 — HEIC lewat libheif CLI
+**Status:** Diterima (verifikasi ARM64 di M2-06) · 2026-12-19
+**Konteks:** Biner prebuilt Sharp umumnya tidak membawa decoder HEVC (HEIC) karena isu paten/lisensi.
+**Keputusan:** `heif-convert` (`libheif-examples`) mengonversi HEIC ke JPEG/PNG sementara, lalu Sharp melanjutkan.
+**Konsekuensi:** Satu paket tambahan di image worker; wajib diuji di ARM64. Bila tidak tersedia, tool HEIC disembunyikan.
+
+## ADR-0009 — Autentikasi single-owner dengan sesi cookie
+**Status:** Diterima · 2026-12-19
+**Konteks:** Satu pengguna; tidak perlu OAuth/multi-tenant.
+**Keputusan:** Email + password (argon2id), sesi DB-backed (hash token), CSRF, rate limit; akses jaringan dibatasi Tailscale/Cloudflare Access; TOTP opsional di M4.
+**Konsekuensi:** Sederhana dan kuat untuk threat model personal. Tabel `User` dipertahankan agar relasi bersih.
+
+## ADR-0010 — Polling status job (SSE opsional)
+**Status:** Diterima · 2026-12-19
+**Konteks:** Job berdurasi detik–menit; UI sederhana lebih penting.
+**Keputusan:** Polling 1,5 dtk dengan backoff; SSE dipertimbangkan di M4-06.
+**Konsekuensi:** Implementasi paling sederhana dan tahan proxy; sedikit lebih banyak request.
+
+## ADR-0011 — ClamAV tidak aktif secara default
+**Status:** Diusulkan (diputuskan final di M4-08) · 2026-12-19
+**Konteks:** Daemon ClamAV memakai ±1 GB RAM atau lebih; file hanya diunggah oleh owner dan diproses dalam sandbox.
+**Keputusan sementara:** Tidak diaktifkan; pertahanan utama = validasi magic bytes, isolasi container, tanpa shell, retensi singkat. Opsi `clamscan` on-demand disiapkan.
+**Konsekuensi:** Hemat RAM. Risiko diterima secara sadar untuk skenario personal; ditinjau ulang bila ada pengunggah lain.
+
+## ADR-0012 — Multi-file dalam satu job, kegagalan parsial sebagai peringatan
+**Status:** Diterima · 2026-12-19
+**Konteks:** Batch konversi/kompresi 10 file; satu file rusak tidak boleh menggagalkan semuanya.
+**Keputusan:** Operasi per-file memproses N input dalam satu job → N output; kegagalan per file dicatat sebagai peringatan `FILE_FAILED`; job `FAILED` hanya bila semua gagal (P-13).
+**Konsekuensi:** UI menampilkan status per file; `/archive` mengemas output yang berhasil.
+
+## ADR-0013 — Kompres ke ukuran target sebagai operasi tersendiri
+**Status:** Diterima · 2026-12-19
+**Konteks:** Portal pendaftaran/instansi sering membatasi ukuran upload (mis. 200 KB).
+**Keputusan:** Operasi `compress.target_size` dengan loop terbatas (maks 8 iterasi), memilih hasil berkualitas tertinggi yang memenuhi target; peringatan `TARGET_NOT_REACHED` bila mustahil.
+**Konsekuensi:** Fitur bernilai tinggi tanpa AI; perlu benchmark agar tidak menghabiskan CPU (kelas heavy untuk PDF).
+
+---
+
 ## ADR-0014 — Baseline toolchain M0-01
 **Status:** Diterima · 2026-12-19
 **Konteks:** M0-01 membutuhkan monorepo yang dapat di-install, dilint, di-typecheck, dan diuji pada target Node.js ARM64 tanpa menambah dependency fitur.

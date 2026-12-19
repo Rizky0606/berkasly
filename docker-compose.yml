@@ -1,0 +1,149 @@
+# Berkasly — stack produksi (ARM64-friendly).
+# Hanya Caddy yang mem-publish port. Nilai mem_limit/cpus adalah titik awal (lihat docs/DEPLOYMENT.md §4).
+# Tag image dipin ke minor; periksa tag terbaru yang tersedia untuk linux/arm64 sebelum build pertama.
+
+name: berkasly
+
+x-app-env: &app-env
+  env_file: .env
+  restart: unless-stopped
+
+services:
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [edge, internal]
+    depends_on:
+      web:
+        condition: service_healthy
+    mem_limit: 128m
+    security_opt: ["no-new-privileges:true"]
+
+  web:
+    <<: *app-env
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+    volumes:
+      - appdata:/data
+    networks: [internal]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    mem_limit: 512m
+    cpus: 1.0
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  worker:
+    <<: *app-env
+    build:
+      context: .
+      dockerfile: infra/docker/worker.Dockerfile   # berisi ghostscript, qpdf, poppler-utils, libheif-examples, fonts
+    volumes:
+      - appdata:/data
+      - workdata:/work
+    networks: [internal]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      gotenberg:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "dist/healthcheck.js"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    mem_limit: 3g
+    cpus: 2.0
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  gotenberg:
+    image: gotenberg/gotenberg:8
+    restart: unless-stopped
+    # Flag dapat berbeda antarversi — verifikasi dengan `gotenberg --help` pada versi yang dipakai.
+    command:
+      - "gotenberg"
+      - "--api-timeout=120s"
+      - "--libreoffice-restart-after=20"
+      - "--chromium-disable-javascript=true"
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    mem_limit: 2500m
+    cpus: 2.0
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    mem_limit: 768m
+    security_opt: ["no-new-privileges:true"]
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "200mb", "--maxmemory-policy", "noeviction"]
+    networks: [internal]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 256m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+networks:
+  edge: {}                 # Caddy ↔ internet
+  internal:
+    internal: true         # tanpa akses keluar (Gotenberg/worker tidak bisa menjangkau internet). Untuk M6 (AI provider) buat network egress terpisah khusus modul AI.
+
+volumes:
+  pgdata:
+  appdata:
+  workdata:
+  caddy_data:
+  caddy_config:

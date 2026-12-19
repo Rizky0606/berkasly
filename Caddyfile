@@ -1,0 +1,32 @@
+# Caddyfile — satu-satunya pintu masuk. APP_DOMAIN diisi dari environment (lihat docker-compose.yml).
+# Bila memakai Tailscale saja, ganti blok ini dengan hostname tailnet dan batasi listener (lihat docs/DEPLOYMENT.md §2).
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+
+	# Klien mengunggah per file, jadi batas body = MAX_UPLOAD_MB + margin (sesuaikan dengan .env).
+	request_body {
+		max_size 110MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		X-Frame-Options "DENY"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	# Opsional — allowlist IP (aktifkan bila tidak memakai Tailscale/Cloudflare Access):
+	# @blocked not remote_ip 203.0.113.10/32
+	# respond @blocked 403
+
+	reverse_proxy web:3000 {
+		# Upload besar & preview PDF membutuhkan timeout yang cukup.
+		transport http {
+			read_timeout 300s
+			write_timeout 300s
+		}
+	}
+}

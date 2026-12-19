@@ -47,6 +47,7 @@ Stack lengkap (produksi) lewat Docker Compose: lihat [`docs/DEPLOYMENT.md`](docs
 | [docs/TESTING.md](docs/TESTING.md) | Strategi test & sample corpus |
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Deploy, resource, backup |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | Log keputusan arsitektur (ADR) |
+| [docs/PROMPTS.md](docs/PROMPTS.md) | Prompt siap pakai untuk sesi AI agent |
 
 ## Lisensi
 

@@ -38,6 +38,7 @@ Level: **MUST** (wajib), **SHOULD** (kecuali ada alasan tertulis), **MAY** (opsi
 | P-10 | MUST: kompres-ke-ukuran-target dibatasi iterasi (maks 8), dan melaporkan hasil terbaik + peringatan `TARGET_NOT_REACHED` bila gagal. |
 | P-11 | SHOULD: progress dilaporkan pada tahap bermakna (`validating`, `processing`, `verifying`, `previewing`), bukan persentase palsu. |
 | P-12 | MUST: metadata gambar dihapus hanya jika diminta; rotasi EXIF diterapkan sebelum EXIF dibuang. |
+| P-13 | MUST: operasi per-file dengan banyak input memproses file berurutan dalam satu job; kegagalan satu file dicatat sebagai peringatan `FILE_FAILED` (nama + kode) dan job lanjut. Job `FAILED` hanya bila semua file gagal. Operasi gabungan (merge, zip_create) gagal seluruhnya bila ada input bermasalah. |
 
 ## C — Kode (TypeScript)
 
