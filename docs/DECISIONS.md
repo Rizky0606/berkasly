@@ -24,3 +24,23 @@
 **Bukti:** Unit test `packages/core/src/config.test.ts`, `errors.test.ts`, dan `logger.test.ts`; metadata versi/lisensi/ukuran dari npm registry.
 
 **Bukti:** Node.js Releases resmi (`https://nodejs.org/en/about/previous-releases`) menandai v26.15.1 sebagai LTS; versi paket diambil dari npm registry pada sesi implementasi.
+
+## ADR-0016 — Skema PostgreSQL M0-03 dengan Prisma 7
+**Status:** Diterima · 2026-12-19
+**Konteks:** M0 membutuhkan skema relational terketik, migrasi yang di-commit, dan seed owner yang idempotent pada PostgreSQL; runtime target Linux ARM64.
+**Keputusan:** Gunakan Prisma ORM 7.10.1 stable (Apache-2.0) dengan generator `prisma-client` ke source generated yang di-ignore, driver adapter `@prisma/adapter-pg` + `pg`, Prisma config TypeScript, dan migrasi SQL awal hasil schema diff. Model mengikuti `docs/DATABASE.md`, termasuk UUID/timestamptz, relasi cascade/restrict/set-null, dan indeks D-03. Seed CLI memvalidasi env melalui `loadConfig()` lalu memakai helper `upsert` berdasar email; rerun memperbarui hash password dari env sesuai kontrak deployment.
+**Dependency baru:** `prisma` (~42.0 MB unpacked, Apache-2.0), `@prisma/client` (~74.5 MB, Apache-2.0), `@prisma/adapter-pg` (~0.07 MB, Apache-2.0), `pg` (~0.10 MB, MIT), `dotenv` (~0.05 MB, BSD-2-Clause), dan `tsx` (~0.43 MB, MIT). Prisma 7 memakai driver adapter JS; Postgres adapter dan pg tidak memakai binary native; Prisma CLI/engine mendukung Linux ARM64 sesuai matriks system requirements resmi. Versi paket dicek di npm registry; metadata Prisma 7.10.1 dan `@prisma/client` 7.10.1 bertanggal 10 dan 18 Des 2026, adapter 10 Des, pg 8.23.1 30 Sep, dotenv 18.0.10 9 Nov, dan tsx 4.21.0 12 Des 2026. pnpm `allowBuilds` hanya menyetujui script `prisma`, `@prisma/engines`, dan `esbuild` yang dibutuhkan Prisma/generator.
+**Konsekuensi:** Prisma 7 mewajibkan URL koneksi di `prisma.config.ts` dan driver adapter saat runtime. Generated client perlu dibuat sebelum TypeScript DB workspace; script `build`/`typecheck` mengerjakannya. Integration test hanya memakai `TEST_DATABASE_URL` khusus dan skip bila tidak diatur.
+**Bukti:** Dokumentasi resmi Prisma v7 PostgreSQL quickstart/config/system requirements (`https://www.prisma.io/docs/v7/prisma-orm/quickstart/postgresql`, `https://www.prisma.io/docs/orm/v7/reference/prisma-config-reference`, `https://www.prisma.io/docs/orm/v7/reference/system-requirements`) menyebut dukungan Linux ARM64 dan ketergantungan runtime OpenSSL, zlib, libgcc, libc. Prisma npm registry; `migrate deploy` dan integration test aktif lolos terhadap Prisma Dev Postgres ephemeral. `migrate dev` memakai `SHADOW_DATABASE_URL` bila environment menyediakan database shadow terpisah; migrasi SQL committed tidak membuat schema karena database PostgreSQL standar sudah menyediakan `public`.
+
+## Template ADR
+
+```markdown
+## ADR-00NN — Judul singkat
+**Status:** Diusulkan | Diterima | Digantikan oleh ADR-00MM · YYYY-MM-DD
+**Konteks:** Masalah dan batasan (resource, ARM64, lisensi, keamanan).
+**Alternatif:** Opsi lain dan alasan ditolak.
+**Keputusan:** Apa yang dipilih.
+**Konsekuensi:** Dampak positif/negatif, tindak lanjut, cara membalikkan.
+**Bukti:** Benchmark / tautan hasil uji (bila ada).
+```

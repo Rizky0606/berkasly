@@ -1,0 +1,12 @@
+- [x] Struktur folder mengikuti `CODE_STRUCTURE.md`; script root tersedia sesuai `AGENTS.md` §4.
+- [x] `tsconfig.base.json` strict + `noUncheckedIndexedAccess`; alias `@berkasly/core`, `@berkasly/db`.
+- [x] CI (GitHub Actions) menjalankan lint, typecheck, test pada PR.
+- [x] `.gitignore` mengecualikan `.env`, `data/`, `node_modules`.
+- [x] Env divalidasi Zod di `config.ts`; aplikasi gagal start dengan pesan jelas jika env tidak valid.
+- [x] `AppError` + `ErrorCode` sesuai `CODE_STRUCTURE.md` §2.5.
+- [x] `logger` pino terstruktur; field sensitif (cookie, password) di-redact.
+- [x] Unit test untuk config dan pemetaan error.
+- [x] Model sesuai `DATABASE.md` termasuk indeks (D-03); migrasi di-commit.
+- [x] `pnpm db:migrate` dan `db:deploy` berjalan dari nol.
+- [x] Seed idempotent membuat user owner dari env.
+- [x] Test integrasi dasar (create/read Job & StoredFile).
