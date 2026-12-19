@@ -1,0 +1,121 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/client"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum FileRole {
+  ORIGINAL
+  OUTPUT
+  PREVIEW
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+model User {
+  id           String       @id @default(uuid()) @db.Uuid
+  email        String       @unique
+  passwordHash String
+  createdAt    DateTime     @default(now()) @db.Timestamptz(6)
+  sessions     Session[]
+  files        StoredFile[]
+  jobs         Job[]
+}
+
+model Session {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique
+  userAgent String?
+  ip        String?
+  expiresAt DateTime @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model StoredFile {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @db.Uuid
+  role         FileRole
+  jobId        String?   @db.Uuid
+  originalName String
+  storageKey   String    @unique
+  mime         String
+  sizeBytes    BigInt
+  sha256       String
+  pageCount    Int?
+  width        Int?
+  height       Int?
+  pinned       Boolean   @default(false)
+  expiresAt    DateTime? @db.Timestamptz(6)
+  deletedAt    DateTime? @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  producedBy Job?       @relation("JobOutputs", fields: [jobId], references: [id], onDelete: SetNull)
+  inputOf    JobInput[]
+
+  @@index([expiresAt])
+  @@index([jobId])
+  @@index([userId, createdAt])
+}
+
+model Job {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @db.Uuid
+  operation    String
+  queue        String
+  status       JobStatus @default(QUEUED)
+  stage        String?
+  options      Json
+  warnings     Json?
+  metrics      Json?
+  errorCode    String?
+  errorMessage String?
+  attempts     Int       @default(0)
+  queuedAt     DateTime  @default(now()) @db.Timestamptz(6)
+  startedAt    DateTime? @db.Timestamptz(6)
+  finishedAt   DateTime? @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+
+  user    User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  inputs  JobInput[]
+  outputs StoredFile[] @relation("JobOutputs")
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+}
+
+model JobInput {
+  jobId    String     @db.Uuid
+  fileId   String     @db.Uuid
+  position Int
+  job      Job        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  file     StoredFile @relation(fields: [fileId], references: [id], onDelete: Restrict)
+
+  @@id([jobId, fileId])
+  @@index([fileId])
+}
+
+model AuditEvent {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String?  @db.Uuid
+  type      String
+  ip        String?
+  meta      Json?
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([type, createdAt])
+}

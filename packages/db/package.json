@@ -1,0 +1,27 @@
+{
+  "name": "@berkasly/db",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "prisma generate && tsc --noEmit",
+    "typecheck": "prisma generate && tsc --noEmit",
+    "prisma": "prisma",
+    "seed": "prisma db seed",
+    "generate": "prisma generate"
+  },
+  "dependencies": {
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@berkasly/core": "workspace:*",
+    "dotenv": "18.0.10",
+    "prisma": "7.10.1",
+    "tsx": "4.21.0"
+  }
+}
