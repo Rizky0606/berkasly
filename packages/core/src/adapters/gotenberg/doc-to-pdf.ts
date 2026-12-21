@@ -65,7 +65,7 @@ function retryableNetworkError(error: unknown): boolean {
 }
 
 function outputName(originalName: string): string {
-  const safeName = basename(originalName).replace(/[\u0000-\u001f\u007f\\/]/gu, '').trim();
+  const safeName = basename(originalName.replace(/\\/gu, '/')).replace(/[\u0000-\u001f\u007f\\/]/gu, '').trim();
   const stem = safeName.replace(/\.(?:docx|xlsx|pptx|txt)$/iu, '').trim();
   return `${stem.length > 0 ? Array.from(stem).slice(0, 240).join('') : 'document'}.pdf`;
 }

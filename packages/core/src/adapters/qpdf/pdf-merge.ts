@@ -51,7 +51,7 @@ function executionOptions(signal: AbortSignal, cwd: string): SafeExecOptions {
 }
 
 function safeOriginalName(originalName: string): string {
-  const cleaned = basename(originalName).replace(/[\u0000-\u001f\u007f\\/]/gu, '').trim();
+  const cleaned = basename(originalName.replace(/\\/gu, '/')).replace(/[\u0000-\u001f\u007f\\/]/gu, '').trim();
   return Array.from(cleaned.length > 0 ? cleaned : 'document.pdf').slice(0, 240).join('');
 }
 

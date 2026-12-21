@@ -54,14 +54,14 @@ function executionOptions(signal: AbortSignal, cwd: string): SafeExecOptions {
 }
 
 function safeStem(originalName: string): string {
-  const cleaned = basename(originalName).replace(/[\u0000-\u001f\u007f\\/]/gu, '').trim();
+  const cleaned = basename(originalName.replace(/\\/gu, '/')).replace(/[\u0000-\u001f\u007f\\/]/gu, '').trim();
   const extension = extname(cleaned);
   const stem = cleaned.slice(0, Math.max(0, cleaned.length - extension.length)).trim();
   return Array.from(stem.length > 0 ? stem : 'document').slice(0, 240).join('');
 }
 
 function inputError(code: ErrorCode, input: AdapterInputFile): AppError {
-  const fileName = basename(input.originalName).replace(/[\u0000-\u001f\u007f\\/]/gu, '').trim() || 'document.pdf';
+  const fileName = basename(input.originalName.replace(/\\/gu, '/')).replace(/[\u0000-\u001f\u007f\\/]/gu, '').trim() || 'document.pdf';
   const detail = code === ErrorCode.PASSWORD_PROTECTED ? 'terlindungi kata sandi.' : 'rusak atau tidak dapat dibaca.';
   return new AppError(code, `File ${fileName} ${detail}`, { details: { fileName } });
 }
