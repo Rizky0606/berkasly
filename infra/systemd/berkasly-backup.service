@@ -1,0 +1,11 @@
+# Daily PostgreSQL backup. Install on the VPS:
+#   sudo cp infra/systemd/berkasly-backup-* /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now berkasly-backup.timer
+# Adjust WorkingDirectory/backup dir to the deployment root if it differs.
+[Unit]
+Description=Berkasly daily PostgreSQL backup (pg_dump -Fc, 7-day retention)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/ubuntu/berkasly-m4-01
+ExecStart=/usr/bin/sudo /usr/bin/env bash infra/scripts/backup-db.sh .env docker-compose.yml /var/backups/berkasly

@@ -31,6 +31,7 @@ import { processJob, type ProcessorDependencies } from './processor.js';
 import { queueConcurrency, reconcileDatabaseJobs } from './queues.js';
 import { Semaphore } from './semaphore.js';
 import { createRetentionCleanupScheduler } from './cleanup/scheduler.js';
+import { createMetricsScheduler } from './metrics/scheduler.js';
 import { configureSharpRuntime } from './sharp-config.js';
 
 export const WORKER_PLACEHOLDER = 'worker';
@@ -103,10 +104,20 @@ export async function createWorkerRuntime(): Promise<WorkerRuntime> {
       failedArtifactTtlHours: config.FAILED_ARTIFACT_TTL_HOURS,
       logger
     }, config.CLEANUP_INTERVAL_MINUTES);
+    const metricsScheduler = createMetricsScheduler({
+      database,
+      queues,
+      dataDir: config.DATA_DIR,
+      diskAlertPct: config.DISK_ALERT_PCT,
+      alertConsecutiveFailures: config.ALERT_CONSECUTIVE_FAILURES,
+      webhookUrl: config.ALERT_WEBHOOK_URL,
+      logger
+    }, config.METRICS_INTERVAL_MINUTES);
     return {
       async close() {
         await workers.close();
         await cleanupScheduler.close();
+        await metricsScheduler.close();
         await queues.close();
         await database.$disconnect();
       }

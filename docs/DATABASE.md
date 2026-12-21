@@ -149,4 +149,4 @@ model AuditEvent {
 
 ## 4. Backup
 
-`pg_dump` harian (kompres), simpan 7 hari lokal + salinan terenkripsi ke luar VPS (opsional). File pengguna tidak ikut backup default (sementara, 24 jam). Uji restore minimal sekali di M4.
+`pg_dump -Fc` harian via `infra/scripts/backup-db.sh` (systemd timer), simpan 7 hari lokal + salinan terenkripsi ke luar VPS (opsional, ADR-0049). Restore via `infra/scripts/restore-db.sh` (drop schema, `pg_restore`, baseline `_prisma_migrations`, `migrate deploy`). File pengguna tidak ikut backup default (sementara, 24 jam). Uji restore terverifikasi di M4-03 (DEPLOYMENT §6).

@@ -43,6 +43,14 @@ export const configSchema = z.object({
   OUTPUT_TTL_HOURS: POSITIVE_INTEGER,
   FAILED_ARTIFACT_TTL_HOURS: POSITIVE_INTEGER,
   CLEANUP_INTERVAL_MINUTES: POSITIVE_INTEGER,
+  METRICS_INTERVAL_MINUTES: POSITIVE_INTEGER.default(5),
+  ALERT_WEBHOOK_URL: z
+    .string()
+    .trim()
+    .default('')
+    .refine((value) => value === '' || z.url().safeParse(value).success, 'ALERT_WEBHOOK_URL harus URL valid atau kosong'),
+  DISK_ALERT_PCT: z.coerce.number().int().min(1).max(99).default(80),
+  ALERT_CONSECUTIVE_FAILURES: POSITIVE_INTEGER.default(3),
   HEAVY_SLOTS: POSITIVE_INTEGER,
   LIGHT_CONCURRENCY: POSITIVE_INTEGER,
   SHARP_CONCURRENCY: POSITIVE_INTEGER.default(2),

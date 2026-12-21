@@ -42,6 +42,19 @@ RUN apt-get update \
     && mkdir -p /data /work \
     && chown worker:worker /data /work
 COPY --from=build --chown=worker:worker /app/deploy ./
+# Prisma CLI + schema/migrations ship in the runtime image so deployment and
+# restore paths can run `prisma migrate deploy` without a separate tool image.
+COPY --from=build --chown=worker:worker /app/packages/db/prisma.config.ts ./packages/db/prisma.config.ts
+COPY --from=build --chown=worker:worker /app/packages/db/prisma ./packages/db/prisma
+COPY --from=build --chown=worker:worker /app/packages/db/package.json ./packages/db/package.json
+# The copied package.json keeps workspace:* deps that npm cannot resolve, and
+# prisma.config.ts imports dotenv; install dotenv locally so the CLI can load
+# the config module outside pnpm.
+# prisma CLI is installed locally (not globally) so `prisma/config` resolves
+# from prisma.config.ts; network egress is unavailable at runtime, so this
+# must happen at build time.
+RUN npm pkg delete devDependencies --prefix packages/db \
+    && npm install --prefix packages/db --no-save --loglevel=error prisma@7.10.1 dotenv@18.0.10
 COPY infra/scripts/check-arm64.sh ./check-arm64.sh
 RUN chmod 0555 ./check-arm64.sh
 USER worker

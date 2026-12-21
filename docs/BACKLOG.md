@@ -300,19 +300,19 @@ Cara membaca:
 - [x] Firewall Oracle Security List + `ufw` hanya membuka yang perlu. UFW VPS default deny dengan SSH `100.94.142.106/32` serta 80/443 hanya pada `tailscale0`. Ingress Security List VCN diverifikasi di OCI Console (2026-12-21): TCP 80/443 dari `0.0.0.0/0` dihapus; sisa rule TCP 22, ICMP, dan dua port service non-Berkasly (20128, 9119). Health Tailscale tetap OK setelah perubahan.
 
 ### M4-02 Audit keamanan (M)
-- [ ] Semua butir `SECURITY.md` §6 lulus dan terbukti (tangkapan perintah/hasil di catatan). Network (termasuk Oracle Security List), auth-cookie, upload spoof, ZIP, dan preview sudah terbukti; Gitleaks CI, backup/restore, dan disk alert masih terbuka.
+- [ ] Semua butir `SECURITY.md` §6 lulus dan terbukti (tangkapan perintah/hasil di catatan). Network (termasuk Oracle Security List), auth-cookie, upload spoof, ZIP, dan preview sudah terbukti; Gitleaks CI sudah terbukti (run #3); backup/restore sudah teruji (M4-03); disk alert menyusul bersama M4-04.
 - [x] `gitleaks` dan `pnpm audit` berjalan di CI. CI run #3 (commit `11be7d2`, PR #3) SUCCESS: https://github.com/Rizky0606/berkasly/actions/runs/50766139948 — step `Secret scan` (gitleaks v8.24.2) dan `Dependency audit` (`pnpm audit --audit-level high`) lulus, bersama lint/typecheck/build/test/test:security (319 test). Dua run sebelumnya gagal pada step Test karena artefak `.js` hasil kompilasi ikut ter-commit dan menimpa sumber TS; sudah dibersihkan di `11be7d2`.
 - [x] Test keamanan `TESTING.md` §4 otomatis di CI. `pnpm test:security` lulus lokal dan workflow menjalankannya sebagai langkah terpisah.
 
 ### M4-03 Backup & restore DB (S)
-- [ ] `backup-db.sh` terjadwal (cron/systemd timer), retensi 7 hari.
-- [ ] `restore-db.sh` diuji penuh di lingkungan bersih; langkah dicatat di `DEPLOYMENT.md`.
-- [ ] Salinan terenkripsi di luar VPS (opsional, putuskan).
+- [x] `backup-db.sh` terjadwal (cron/systemd timer), retensi 7 hari. (systemd timer `berkasly-backup.timer` di `infra/systemd/`; backup manual terverifikasi di VPS 2026-12-21)
+- [x] `restore-db.sh` diuji penuh di lingkungan bersih; langkah dicatat di `DEPLOYMENT.md`. (restore penuh di VPS: baseline `_prisma_migrations` dari nol + `migrate deploy` + stack healthy; DEPLOYMENT §6)
+- [x] Salinan terenkripsi di luar VPS (opsional, putuskan). (ADR-0049: opsional, default off; panduan `rclone` di DEPLOYMENT §6)
 
 ### M4-04 Observabilitas (M)
-- [ ] Log metrik: panjang antrean, durasi job per operasi, jumlah gagal, peak RAM, ruang disk.
-- [ ] Alert disk (`disk-alert.sh`) dan job gagal beruntun ke kanal pilihan (email/Telegram/Uptime Kuma).
-- [ ] Panduan membaca log di `DEPLOYMENT.md`.
+- [x] Log metrik: panjang antrean, durasi job per operasi, jumlah gagal, peak RAM, ruang disk. (scheduler metrik worker `Metrics snapshot` tiap `METRICS_INTERVAL_MINUTES`; `Job completed` dengan `durationMs`; unit test 7 lulus — verifikasi runtime VPS menyusul setelah PR)
+- [x] Alert disk (`disk-alert.sh`) dan job gagal beruntun ke kanal pilihan (email/Telegram/Uptime Kuma). (ADR-0050: webhook generik `ALERT_WEBHOOK_URL`, kosong = off; disk via systemd timer 10 menit + debounce 1 jam; streak via snapshot metrik worker)
+- [x] Panduan membaca log di `DEPLOYMENT.md`. (§8.1 log metrik + contoh `jq`, §8.2 alert)
 
 ### M4-05 E2E Playwright (M)
 - [ ] Alur: login → upload → DOCX→PDF → preview → download → pin → hapus.
