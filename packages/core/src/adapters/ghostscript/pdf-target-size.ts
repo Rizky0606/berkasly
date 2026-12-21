@@ -62,7 +62,7 @@ function executionOptions(signal: AbortSignal, timeoutMs: number, cwd: string): 
 }
 
 function safePart(value: string): string {
-  const cleaned = basename(value).replace(/[\u0000-\u001f\u007f\\/]/gu, '').trim();
+  const cleaned = basename(value.replace(/\\/gu, '/')).replace(/[\u0000-\u001f\u007f\\/]/gu, '').trim();
   return cleaned.length > 0 ? cleaned : 'document';
 }
 

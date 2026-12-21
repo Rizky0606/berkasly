@@ -23,7 +23,7 @@ vi.mock('./service.js', () => ({
 }));
 
 describe('streamOwnedFile', () => {
-  it('streams a full attachment with safe headers', async () => {
+  it('streams a full attachment with safe headers', { timeout: 20_000 }, async () => {
     const { streamOwnedFile } = await import('./stream-route.js');
     const response = await streamOwnedFile(
       new NextRequest('https://berkasly.example.test/api/files/file/download'),

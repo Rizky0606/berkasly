@@ -36,7 +36,7 @@ function preserved(value: unknown): value is AppError {
 }
 function password(value: unknown): boolean { return typeof value === 'string' && /password|encrypt(?:ed|ion)?|protect(?:ed|ion)?/iu.test(value); }
 function stem(name: string): string {
-  const clean = basename(name).replace(/[\u0000-\u001f\u007f\\/]/gu, '').trim();
+  const clean = basename(name.replace(/\\/gu, '/')).replace(/[\u0000-\u001f\u007f\\/]/gu, '').trim();
   const ext = extname(clean);
   return Array.from((clean.slice(0, Math.max(0, clean.length - ext.length)).trim() || 'document')).slice(0, 240).join('');
 }

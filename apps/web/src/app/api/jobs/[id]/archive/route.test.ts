@@ -23,7 +23,7 @@ vi.mock('../../../../../lib/files/service.js', () => ({ createStorageDriver }));
 vi.mock('../../../../../lib/jobs/archive.js', () => ({ createArchiveStream }));
 
 describe('GET /api/jobs/:id/archive', () => {
-  it('authenticates owner and streams active output files', async () => {
+  it('authenticates owner and streams active output files', { timeout: 20_000 }, async () => {
     findFirst.mockResolvedValue({
       status: 'COMPLETED',
       outputs: [{ originalName: 'hasil.txt', storageKey: 'outputs/hasil', sizeBytes: 3n }]

@@ -55,7 +55,7 @@ function mapCommandError(value: unknown, fallback: ErrorCode): AppError {
 }
 
 function outputName(originalName: string): string {
-  const safeName = basename(originalName).replace(/[\u0000-\u001f\u007f\\/]/gu, '').trim();
+  const safeName = basename(originalName.replace(/\\/gu, '/')).replace(/[\u0000-\u001f\u007f\\/]/gu, '').trim();
   const extension = extname(safeName);
   const stem = safeName.slice(0, Math.max(0, safeName.length - extension.length)).trim();
   return `${(stem.length > 0 ? Array.from(stem).slice(0, 240).join('') : 'document')}.pdf`;
