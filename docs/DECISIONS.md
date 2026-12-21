@@ -66,11 +66,15 @@ Tambahkan ADR baru di bagian bawah; jangan menghapus yang lama (tandai *Digantik
 **Keputusan:** Polling 1,5 dtk dengan backoff; SSE dipertimbangkan di M4-06.
 **Konsekuensi:** Implementasi paling sederhana dan tahan proxy; sedikit lebih banyak request.
 
-## ADR-0011 — ClamAV tidak aktif secara default
-**Status:** Diusulkan (diputuskan final di M4-08) · 2026-12-19
-**Konteks:** Daemon ClamAV memakai ±1 GB RAM atau lebih; file hanya diunggah oleh owner dan diproses dalam sandbox.
-**Keputusan sementara:** Tidak diaktifkan; pertahanan utama = validasi magic bytes, isolasi container, tanpa shell, retensi singkat. Opsi `clamscan` on-demand disiapkan.
-**Konsekuensi:** Hemat RAM. Risiko diterima secara sadar untuk skenario personal; ditinjau ulang bila ada pengunggah lain.
+## ADR-0011 — ClamAV tidak aktif secara default (final M4-08)
+**Status:** Diterima · 2026-12-19, difinalkan dengan ukuran RAM 2026-12-21 (M4-08)
+**Konteks:** File hanya diunggah owner lewat Tailscale/Cloudflare Access, lalu diproses di container `read_only`, `cap_drop: ALL`, `no-new-privileges`. Pertanyaan M4-08: daemon `clamd`, `clamscan` on-demand, atau tidak sama sekali — dengan ukuran RAM terukur.
+**Ukuran (ClamAV 1.5.4, Ubuntu 24.04, 2 vCPU, diukur pihak ketiga 2026-11; ARM64 sama beratnya karena dominasi data signature, bukan arsitektur):**
+- `clamd` idle **±990 MB** (hampir seluruhnya signature di RAM), puncak **±1.146 MB** saat memindai, reload signature **±1.959 MB** secara default atau **±1.015 MB** dengan `ConcurrentDatabaseReload no` (scan lambat sampai 17 s saat reload).
+- `clamscan` on-demand memuat seluruh database per eksekusi: **±600 MB–1 GB RSS per pemindaian**, kecepatan ±5–6 MB/s per thread — menambah detik hingga menit per upload dan mengusir page cache worker.
+**Anggaran host:** RAM 11 GiB (terverifikasi di DEPLOYMENT.md), batas compose berjalan ±7,3 GiB (web 512m + worker 3g + gotenberg 2,5g + postgres 768m + redis 256m + caddy 128m) sesuai aturan ≤75% RAM. Menambah `clamd` = +0,99–1,15 GiB konstan → melewati anggaran; harus memangkas `gotenberg`/`worker` yang justru membutuhkan headroom saat render. `clamscan` on-demand menambah lonjakan ±1 GB di host yang sama dengan peak worker.
+**Keputusan:** **Tidak diaktifkan pada v1.0.** Pertahanan tetap: allowlist magic bytes + ekstensi nyata, container terisolasi tanpa jaringan keluar untuk worker, retensi singkat, akses hanya owner. Risiko (file berbahaya milik owner sendiri diproses lalu hasilnya diunduh balik) diterima sadar untuk skenario single-owner.
+**Pemicu peninjauan (aktifkan bila salah satu terjadi):** ada pengunggah selain owner, instance terbuka ke internet publik, atau fitur berbagi file ke pihak lain. Saat itu: jalankan `clamd` sebagai service Compose dengan `ConcurrentDatabaseReload no` dan `mem_limit: 1500m`, scan via `INSTREAM` sebelum job masuk antrean; file terinfeksi → respons `FORBIDDEN_CONTENT` (kode error baru), file dihapus langsung, `AuditEvent` `malware_detected` berisi nama ancaman (bukan path). Threshold RAM untuk mengaktifkan: ≥2 GiB `available` setelah stack berjalan penuh (`free -h`), di luar anggaran 75%.
 
 ## ADR-0012 — Multi-file dalam satu job, kegagalan parsial sebagai peringatan
 **Status:** Diterima · 2026-12-19

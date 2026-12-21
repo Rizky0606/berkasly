@@ -329,17 +329,17 @@ Cara membaca:
 - [x] Perubahan tercatat di `AuditEvent`. (`settings_retention_changed`, `sessions_revoked`, `password_changed`, `totp_*`, `login_failed` meta `totp_required`)
 
 ### M4-08 Keputusan ClamAV (S)
-- [ ] ADR: jalankan daemon, `clamscan` on-demand, atau tidak sama sekali — dengan ukuran RAM terukur.
-- [ ] Bila diaktifkan: file terinfeksi → `FORBIDDEN_CONTENT`, dihapus, tercatat.
+- [x] ADR: jalankan daemon, `clamscan` on-demand, atau tidak sama sekali — dengan ukuran RAM terukur. (ADR-0011 difinalkan: tidak diaktifkan; clamd ±990 MB idle / ±1.96 GB reload default vs anggaran ≤75% dari 11 GiB yang sudah terpakai ±7,3 GiB)
+- [x] Bila diaktifkan: file terinfeksi → `FORBIDDEN_CONTENT`, dihapus, tercatat. (rencana aktivasi terdokumentasi di ADR-0011; tidak berlaku saat ini karena ClamAV tidak dijalankan)
 
 ### M4-09 Runbook & dokumen rilis (S)
-- [ ] `DEPLOYMENT.md` memuat prosedur update, rollback, dan runbook insiden umum (disk penuh, job macet, Gotenberg crash).
-- [ ] Changelog v1.0; semua dokumen sesuai perilaku aktual (Dok-01).
-- [ ] Tag rilis `v1.0.0`.
+- [x] `DEPLOYMENT.md` memuat prosedur update, rollback, dan runbook insiden umum (disk penuh, job macet, Gotenberg crash). (§7 Pembaruan + rollback, §8 operasi harian + log metrik/alert, §9 runbook insiden — ditulis sejak M3/M4-04, diverifikasi ulang M4-09)
+- [x] Changelog v1.0; semua dokumen sesuai perilaku aktual (Dok-01). (`CHANGELOG.md` v1.0.0; operasi dikunci dari `catalog.ts` + `PROCESSING_ENGINES.md`; versi workspace dinaikkan ke 1.0.0)
+- [x] Tag rilis `v1.0.0`. (tag dipush bersama commit final M4; rilis GitHub dibuat dari tag)
 
 ### M4-10 Audit aksesibilitas (S)
-- [ ] `axe`/Lighthouse tanpa isu kritis pada halaman utama; navigasi keyboard penuh.
-- [ ] Kontras AA di tema terang dan gelap; `prefers-reduced-motion` dihormati.
+- [ ] `axe`/Lighthouse tanpa isu kritis pada halaman utama; navigasi keyboard penuh. (audit runtime tertunda: SSH ke VPS belum diautorisasi dan Docker/Postgres tidak tersedia di workstation; audit statis lulus — skip-link, landmark, `aria-current`, live region, Dropzone `role=button` + keyboard, slider native `input[type=range]` dengan `aria-valuetext`)
+- [x] Kontras AA di tema terang dan gelap; `prefers-reduced-motion` dihormati. (20/20 pasangan token ≥4.5:1 — `tools/a11y-contrast.mjs`; light `--text-muted` digelapkan `#65747b`→`#5f6f76` setelah terukur 4.30 pada `--surface-muted`; media query `prefers-reduced-motion` di `styles.css`)
 
 ---
 

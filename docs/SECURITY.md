@@ -29,7 +29,7 @@ Aktor: penyerang anonim di internet, file berbahaya yang diunggah (juga oleh own
 - Nama file asli disanitasi untuk tampilan dan tidak dipakai di filesystem.
 - Pemeriksaan struktural: PDF (`qpdf --check`, deteksi terenkripsi), gambar (Sharp `metadata()` + `limitInputPixels`), Office (ukuran terekstrak ZIP internal wajar).
 - Ekstraksi ZIP: tolak `..`/absolut/symlink, batasi jumlah entri, rasio, dan total ukuran.
-- Pemindaian malware: opsional. Untuk single-owner, awalnya **tidak diaktifkan** (hemat ±1 GB RAM); bila dibutuhkan, `clamscan` on-demand pada upload dari sumber tak dikenal. Putuskan di ADR saat M4.
+- Pemindaian malware: **tidak diaktifkan pada v1.0** (keputusan final + ukuran RAM di ADR-0011). Pemicu peninjauan: pengunggah selain owner atau instance publik; rencana aktivasi (`clamd` + `INSTREAM`, `FORBIDDEN_CONTENT`, audit `malware_detected`) ada di ADR-0011.
 
 ### 2.3 Isolasi proses
 - Worker dan Gotenberg di container terpisah, non-root, `cap_drop: ALL`, `no-new-privileges`, `read_only` + `tmpfs` untuk `/tmp`.
