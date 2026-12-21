@@ -52,7 +52,8 @@ Aturan: jangan memakai dokumen pribadi/rahasia sebagai fixture.
 
 ## 5. Cakupan dan gerbang kualitas
 
-- Gerbang PR: `lint`, `typecheck`, unit + adapter + integration (yang relevan) hijau.
+- Skrip `pnpm test:security` menjalankan test akses, autentikasi, CSRF, upload/magic-byte, file streaming, preview, ZIP, dan storage yang dirujuk di §4. CI menjalankannya sebagai langkah terpisah setelah test normal.
+- Gerbang PR: `lint`, `typecheck`, unit + adapter + integration (yang relevan) hijau, serta `test:security` hijau.
 - Target cakupan awal: ≥ 80% baris untuk `packages/core` (validation, adapters, jobs); UI diukur lewat e2e alur utama.
 - Regresi: setiap bug → test (T-03).
 - Update engine/image: jalankan seluruh corpus + bench dan bandingkan dengan baseline (`tools/bench/baseline.json`).

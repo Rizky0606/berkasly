@@ -47,7 +47,7 @@ Aktor: penyerang anonim di internet, file berbahaya yang diunggah (juga oleh own
 Tidak ada fitur fetch-by-URL sampai ADR menyetujui. Bila dibangun nanti: allowlist skema/host, blokir IP privat/link-local/metadata cloud (`169.254.169.254`), resolusi DNS dua kali, batas redirect, egress terkontrol.
 
 ### 2.6 Header dan transport
-Caddy: TLS otomatis, HSTS, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` (atau CSP `frame-ancestors 'none'`), `Permissions-Policy` minimal, batas body (`request_body max_size`).
+Caddy: TLS otomatis, HSTS, `Referrer-Policy: no-referrer`, CSP `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `Permissions-Policy` minimal, batas body (`request_body max_size`). Produksi mengikat listener ke alamat IPv4 Tailscale, bukan semua interface host.
 
 ## 3. Privasi dan retensi
 
@@ -77,15 +77,17 @@ Caddy: TLS otomatis, HSTS, `Referrer-Policy: no-referrer`, `X-Frame-Options: DEN
 
 ## 6. Checklist rilis keamanan (M4)
 
-- [ ] Hanya 80/443 terbuka di host (`ss -tlnp`, firewall Oracle Security List + `ufw`).
-- [ ] Postgres/Redis/Gotenberg tidak dapat diakses dari luar.
-- [ ] Login rate limit teruji; cookie flag benar.
-- [ ] Upload file palsu (ekstensi `.pdf` tapi isi `.exe`) ditolak.
-- [ ] Zip bomb & path traversal ditolak.
-- [ ] Preview tidak mengeksekusi konten aktif.
+- [x] Hanya 80/443 terbuka di host (`ss -tlnp`, firewall Oracle Security List + `ufw`). VPS diverifikasi 2026-12-21 melalui Tailscale: Caddy hanya listen pada `100.103.3.116:80/443`; UFW default deny dan mengizinkan 80/443 hanya pada `tailscale0`. Ingress rules Security List VCN diverifikasi di OCI Console (2026-12-21): rule TCP 80 dan 443 dari `0.0.0.0/0` sudah dihapus; sisa ingress hanya TCP 22, ICMP 3/3 & 3/4, serta dua port service non-Berkasly (TCP 20128, 9119) milik service lain di VPS yang sama. Health `/api/health` tetap OK lewat Tailscale setelah perubahan.
+- [x] Postgres/Redis/Gotenberg tidak dapat diakses dari luar. Compose hanya menampilkan host port Caddy; service internal memakai `internal` network, dan listener eksternal tidak menampilkan port 5432/6379/3000.
+- [x] Login rate limit teruji; cookie flag benar. Rate limit dan assertion route sukses untuk `HttpOnly`, `Secure`, dan `SameSite=Lax` sudah diuji di `service.test.ts` dan `apps/web/src/app/api/auth/login/route.test.ts`.
+- [x] Upload file palsu (ekstensi `.pdf` tapi isi `.exe`) ditolak. Test multipart `evil.pdf` dengan body `MZ` menolak sebelum file dipertahankan.
+- [x] Zip bomb & path traversal ditolak. Test traversal, symlink, dan rasio kompresi lulus.
+- [x] Preview tidak mengeksekusi konten aktif. Test route preview lulus dengan CSP sandbox/nosniff.
 - [ ] Tidak ada secret di repo (`gitleaks`).
 - [ ] Backup & restore teruji.
 - [ ] Alert disk aktif.
+
+Catatan verifikasi M4-01/M4-02 (2026-12-21): suite keamanan lokal (16 file, 79 test) lulus; full test (57 file, 319 test, 1 skipped) lulus; test login sukses memverifikasi flag cookie dan test multipart menolak `evil.pdf` berisi `MZ`; `pnpm audit --audit-level high` lulus tanpa temuan high/critical (1 low). VPS melalui Tailscale diverifikasi: Caddy listen hanya pada `100.103.3.116:80/443`, UFW default deny dengan SSH dari `100.94.142.106/32` dan HTTP/HTTPS pada `tailscale0`, service health OK, Nginx disabled, dan akses public HTTP/HTTPS timeout. Oracle Security List diverifikasi langsung di OCI Console: rule TCP 80/443 dari `0.0.0.0/0` dihapus dari Security List VCN dan health lewat Tailscale tetap OK setelahnya. Gitleaks belum dijalankan lokal karena Docker dan binary Gitleaks tidak tersedia, walaupun CI sudah memiliki langkah Gitleaks. Backup/restore dan alert disk belum diverifikasi.
 
 ## 7. Respons insiden (ringkas)
 1. Putus akses (matikan Caddy / blok di firewall).

@@ -295,14 +295,14 @@ Cara membaca:
 **Tujuan:** siap dipakai harian. **Exit:** checklist `SECURITY.md` §6 tercentang; backup/restore teruji; e2e hijau.
 
 ### M4-01 Pembatasan akses jaringan (S)
-- [ ] Aplikasi hanya terjangkau lewat Tailscale/Cloudflare Access (atau IP allowlist); pilihan dicatat di `DECISIONS.md`.
-- [ ] Header Caddy lengkap (HSTS, `Referrer-Policy`, `frame-ancestors`, `Permissions-Policy`).
-- [ ] Firewall Oracle Security List + `ufw` hanya membuka yang perlu.
+- [x] Aplikasi hanya terjangkau lewat Tailscale/Cloudflare Access (atau IP allowlist); pilihan dicatat di `DECISIONS.md`. VPS 2026-12-21 memakai Tailscale-only: Caddy bind `100.103.3.116:80/443`, Nginx disabled, dan public HTTP/HTTPS timeout.
+- [x] Header Caddy lengkap (HSTS, `Referrer-Policy`, `frame-ancestors`, `Permissions-Policy`).
+- [x] Firewall Oracle Security List + `ufw` hanya membuka yang perlu. UFW VPS default deny dengan SSH `100.94.142.106/32` serta 80/443 hanya pada `tailscale0`. Ingress Security List VCN diverifikasi di OCI Console (2026-12-21): TCP 80/443 dari `0.0.0.0/0` dihapus; sisa rule TCP 22, ICMP, dan dua port service non-Berkasly (20128, 9119). Health Tailscale tetap OK setelah perubahan.
 
 ### M4-02 Audit keamanan (M)
-- [ ] Semua butir `SECURITY.md` §6 lulus dan terbukti (tangkapan perintah/hasil di catatan).
-- [ ] `gitleaks` dan `pnpm audit` berjalan di CI.
-- [ ] Test keamanan `TESTING.md` §4 otomatis di CI.
+- [ ] Semua butir `SECURITY.md` §6 lulus dan terbukti (tangkapan perintah/hasil di catatan). Network (termasuk Oracle Security List), auth-cookie, upload spoof, ZIP, dan preview sudah terbukti; Gitleaks CI, backup/restore, dan disk alert masih terbuka.
+- [ ] `gitleaks` dan `pnpm audit` berjalan di CI. Workflow sudah dikonfigurasi; belum ada hasil eksekusi CI pada sesi ini.
+- [x] Test keamanan `TESTING.md` §4 otomatis di CI. `pnpm test:security` lulus lokal dan workflow menjalankannya sebagai langkah terpisah.
 
 ### M4-03 Backup & restore DB (S)
 - [ ] `backup-db.sh` terjadwal (cron/systemd timer), retensi 7 hari.
