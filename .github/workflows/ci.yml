@@ -86,7 +86,11 @@ jobs:
           docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml exec -T postgres \
             psql -v ON_ERROR_STOP=1 -v email="$E2E_OWNER_EMAIL" -v password_hash="$password_hash" \
             -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-            -c 'INSERT INTO "User" ("id", "email", "passwordHash", "createdAt", "updatedAt") VALUES (gen_random_uuid(), :'"'"'email'"'"', :'"'"'password_hash'"'"', now(), now()) ON CONFLICT ("email") DO UPDATE SET "passwordHash" = EXCLUDED."passwordHash";'
+            <<'SQL'
+          INSERT INTO "User" ("id", "email", "passwordHash", "createdAt", "updatedAt")
+          VALUES (gen_random_uuid(), :'email', :'password_hash', now(), now())
+          ON CONFLICT ("email") DO UPDATE SET "passwordHash" = EXCLUDED."passwordHash";
+          SQL
       - name: Start worker
         run: docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml up -d worker
       - name: Wait for web health
