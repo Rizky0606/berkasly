@@ -82,7 +82,7 @@ jobs:
           docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
       - name: Seed owner
         run: |
-          password_hash=$(node --input-type=module -e 'import { hash } from "@node-rs/argon2"; console.log(await hash(process.env.E2E_OWNER_PASSWORD, { algorithm: 2, memoryCost: 65536, timeCost: 3, parallelism: 4 }))')
+          password_hash=$(cd e2e && node --input-type=module -e 'import { hash } from "@node-rs/argon2"; console.log(await hash(process.env.E2E_OWNER_PASSWORD, { algorithm: 2, memoryCost: 65536, timeCost: 3, parallelism: 4 }))')
           docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml exec -T postgres \
             psql -v ON_ERROR_STOP=1 -v email="$E2E_OWNER_EMAIL" -v password_hash="$password_hash" \
             -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
