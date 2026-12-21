@@ -296,50 +296,50 @@ Cara membaca:
 
 ### M4-01 Pembatasan akses jaringan (S)
 - [x] Aplikasi hanya terjangkau lewat Tailscale/Cloudflare Access (atau IP allowlist); pilihan dicatat di `DECISIONS.md`. VPS 2026-12-21 memakai Tailscale-only: Caddy bind `100.103.3.116:80/443`, Nginx disabled, dan public HTTP/HTTPS timeout.
-- [x] Header Caddy lengkap (HSTS, `Referrer-Policy`, `frame-ancestors`, `Permissions-Policy`).
+- [x] Header Caddy dikonfigurasi di `Caddyfile` (HSTS, `Referrer-Policy`, `frame-ancestors`, `Permissions-Policy`); respons header runtime belum diverifikasi.
 - [x] Firewall Oracle Security List + `ufw` hanya membuka yang perlu. UFW VPS default deny dengan SSH `100.94.142.106/32` serta 80/443 hanya pada `tailscale0`. Ingress Security List VCN diverifikasi di OCI Console (2026-12-21): TCP 80/443 dari `0.0.0.0/0` dihapus; sisa rule TCP 22, ICMP, dan dua port service non-Berkasly (20128, 9119). Health Tailscale tetap OK setelah perubahan.
 
 ### M4-02 Audit keamanan (M)
-- [ ] Semua butir `SECURITY.md` §6 lulus dan terbukti (tangkapan perintah/hasil di catatan). Network (termasuk Oracle Security List), auth-cookie, upload spoof, ZIP, dan preview sudah terbukti; Gitleaks CI sudah terbukti (run #3); backup/restore sudah teruji (M4-03); disk alert menyusul bersama M4-04.
-- [x] `gitleaks` dan `pnpm audit` berjalan di CI. CI run #3 (commit `11be7d2`, PR #3) SUCCESS: https://github.com/Rizky0606/berkasly/actions/runs/50766139948 — step `Secret scan` (gitleaks v8.24.2) dan `Dependency audit` (`pnpm audit --audit-level high`) lulus, bersama lint/typecheck/build/test/test:security (319 test). Dua run sebelumnya gagal pada step Test karena artefak `.js` hasil kompilasi ikut ter-commit dan menimpa sumber TS; sudah dibersihkan di `11be7d2`.
-- [x] Test keamanan `TESTING.md` §4 otomatis di CI. `pnpm test:security` lulus lokal dan workflow menjalankannya sebagai langkah terpisah.
+- [ ] Semua butir `SECURITY.md` §6 lulus dan terbukti. Network (termasuk Oracle Security List), auth-cookie, upload spoof, ZIP, dan preview memiliki bukti; backup/restore dan alert aktif belum lengkap (M4-03/M4-04). Test secret-shape diperbaiki di working tree dan clean-snapshot Gitleaks lulus lokal; run #5 tetap gagal pada commit lama dan perbaikan belum diverifikasi CI pada commit baru.
+- [x] `gitleaks` dan `pnpm audit` dikonfigurasi di CI. Workflow memuat kedua langkah; run #3 (commit `11be7d2`, sebelum M4) lulus: https://github.com/Rizky0606/berkasly/actions/runs/50766139948. Run #5 pada HEAD `a1f0550` gagal di `Secret scan`, sebelum audit/test; run itu tidak membuktikan M4 atau commit rilis hijau.
+- [x] Test keamanan `TESTING.md` §4 dikonfigurasi otomatis di CI. Workflow menjalankan `pnpm test:security`; run hijau terbaru yang tersedia mendahului M4.
 
 ### M4-03 Backup & restore DB (S)
-- [x] `backup-db.sh` terjadwal (cron/systemd timer), retensi 7 hari. (systemd timer `berkasly-backup.timer` di `infra/systemd/`; backup manual terverifikasi di VPS 2026-12-21)
-- [x] `restore-db.sh` diuji penuh di lingkungan bersih; langkah dicatat di `DEPLOYMENT.md`. (restore penuh di VPS: baseline `_prisma_migrations` dari nol + `migrate deploy` + stack healthy; DEPLOYMENT §6)
+- [ ] `backup-db.sh` terjadwal (cron/systemd timer), retensi 7 hari. Script/timer tersedia dan backup manual terverifikasi di VPS 2026-12-21; status timer aktif di host belum dibuktikan.
+- [ ] `restore-db.sh` diuji penuh di lingkungan bersih; langkah dicatat di `DEPLOYMENT.md`. Restore penuh tercatat pada deployment VPS aktif (baseline `_prisma_migrations`, `migrate deploy`, stack healthy); belum ada bukti uji terpisah pada lingkungan bersih.
 - [x] Salinan terenkripsi di luar VPS (opsional, putuskan). (ADR-0049: opsional, default off; panduan `rclone` di DEPLOYMENT §6)
 
 ### M4-04 Observabilitas (M)
-- [x] Log metrik: panjang antrean, durasi job per operasi, jumlah gagal, peak RAM, ruang disk. (scheduler metrik worker `Metrics snapshot` tiap `METRICS_INTERVAL_MINUTES`; `Job completed` dengan `durationMs`; unit test 7 lulus — verifikasi runtime VPS menyusul setelah PR)
-- [x] Alert disk (`disk-alert.sh`) dan job gagal beruntun ke kanal pilihan (email/Telegram/Uptime Kuma). (ADR-0050: webhook generik `ALERT_WEBHOOK_URL`, kosong = off; disk via systemd timer 10 menit + debounce 1 jam; streak via snapshot metrik worker)
+- [ ] Log metrik: panjang antrean, durasi job per operasi, jumlah gagal, peak RAM, ruang disk. Implementasi dan 7 unit test ada; runtime VPS masih tertunda menurut ADR-0050.
+- [ ] Alert disk (`disk-alert.sh`) dan job gagal beruntun ke kanal pilihan (email/Telegram/Uptime Kuma). Script/timer dan webhook tersedia, tetapi aktivasi timer serta webhook tidak terbukti; nilai webhook kosong mematikan pengiriman.
 - [x] Panduan membaca log di `DEPLOYMENT.md`. (§8.1 log metrik + contoh `jq`, §8.2 alert)
 
 ### M4-05 E2E Playwright (M)
-- [x] Alur: login → upload → DOCX→PDF → preview → download → pin → hapus. (`e2e/tests/doc-to-pdf.spec.ts`; fixture `docx-benchmark-1-page.docx`)
-- [x] Alur gambar (kompres + slider) dan PDF (merge). (`image-compress.spec.ts` slider `Posisi perbandingan Asli dan Hasil`; `pdf-merge.spec.ts` PDF minimal deterministik 2 halaman)
-- [x] Berjalan di CI terhadap stack Compose profile `test`. (job `e2e` di `ci.yml`, overlay `docker-compose.e2e.yml`, DB `berkasly_test`, seed `e2e/seed.mjs`; ADR-0051 — bukti run CI menyusul pada PR ini)
+- [ ] Alur: login → upload → DOCX→PDF → preview → download → pin → hapus. Spec dan fixture ada; belum ada run sukses pada commit M4.
+- [ ] Alur gambar (kompres + slider) dan PDF (merge). Spec ada; belum ada run sukses pada commit M4.
+- [ ] Berjalan di CI terhadap stack Compose profile `test`. Workflow/job disiapkan, tetapi CI terbaru gagal sebelum E2E (run #5); run sukses #3 mendahului M4.
 
 ### M4-06 SSE progress (S, opsional)
-- [x] `GET /api/jobs/:id/events` (SSE) menggantikan polling; fallback polling bila gagal. (`JobWorkspace` memakai `EventSource` dulu; `onerror`/gagal → polling existing)
-- [x] Koneksi dibersihkan saat job selesai/tab ditutup; tidak membocorkan listener. (`end` saat terminal, `request.signal` abort, timer dibersihkan; ADR-0052)
+- [x] `GET /api/jobs/:id/events` (SSE) menggantikan polling; fallback polling bila gagal. (`JobWorkspace` memakai `EventSource` dulu; route test meliputi stream/terminal/auth; runtime belum diverifikasi)
+- [ ] Koneksi dibersihkan saat job selesai/tab ditutup tanpa kebocoran listener. Klien menutup `EventSource` dan server membersihkan timer, tetapi listener `request.signal` tidak dilepas saat stream berakhir normal.
 
 ### M4-07 Halaman Settings (M)
-- [x] Atur retensi default (dalam batas), lihat sesi aktif, logout semua sesi, ganti password. (`/settings` + `GET/PATCH /api/settings`, `GET/DELETE /api/auth/sessions`, `PUT /api/auth/password`; retensi 1–168 jam, `null` = bawaan server)
-- [x] TOTP 2FA opsional (QR + kode cadangan); login mewajibkan kode bila aktif. (RFC 6238 native `node:crypto`, QR via `qrcode`, 8 kode cadangan HMAC sekali pakai; ADR-0053)
+- [ ] Atur retensi default, lihat sesi aktif, logout semua sesi lain, ganti password. UI/API ada, tetapi retensi output owner tidak diteruskan ke worker (output memakai `OUTPUT_TTL_HOURS` env), daftar sesi tidak memfilter `expiresAt`, dan UI menandai sesi terbaru sebagai sesi saat ini tanpa identitas sesi dari server.
+- [ ] TOTP 2FA opsional (QR + kode cadangan); login mewajibkan kode bila aktif. TOTP/RFC 6238 dan recovery code tersedia, tetapi `action: enroll` dapat mengganti secret dan menonaktifkan 2FA aktif tanpa membuktikan faktor lama; HMAC recovery memakai key tetap yang terlihat di source dan kode hanya 32-bit.
 - [x] Perubahan tercatat di `AuditEvent`. (`settings_retention_changed`, `sessions_revoked`, `password_changed`, `totp_*`, `login_failed` meta `totp_required`)
 
 ### M4-08 Keputusan ClamAV (S)
 - [x] ADR: jalankan daemon, `clamscan` on-demand, atau tidak sama sekali — dengan ukuran RAM terukur. (ADR-0011 difinalkan: tidak diaktifkan; clamd ±990 MB idle / ±1.96 GB reload default vs anggaran ≤75% dari 11 GiB yang sudah terpakai ±7,3 GiB)
-- [x] Bila diaktifkan: file terinfeksi → `FORBIDDEN_CONTENT`, dihapus, tercatat. (rencana aktivasi terdokumentasi di ADR-0011; tidak berlaku saat ini karena ClamAV tidak dijalankan)
+- [x] Bila diaktifkan, file terinfeksi harus menghasilkan `FORBIDDEN_CONTENT`, dihapus, dan tercatat. Tidak berlaku pada v1.0 karena ADR-0011 memutuskan ClamAV tidak aktif; perilaku ini masih berupa rencana, bukan implementasi.
 
 ### M4-09 Runbook & dokumen rilis (S)
 - [x] `DEPLOYMENT.md` memuat prosedur update, rollback, dan runbook insiden umum (disk penuh, job macet, Gotenberg crash). (§7 Pembaruan + rollback, §8 operasi harian + log metrik/alert, §9 runbook insiden — ditulis sejak M3/M4-04, diverifikasi ulang M4-09)
-- [x] Changelog v1.0; semua dokumen sesuai perilaku aktual (Dok-01). (`CHANGELOG.md` v1.0.0; operasi dikunci dari `catalog.ts` + `PROCESSING_ENGINES.md`; versi workspace dinaikkan ke 1.0.0)
-- [x] Tag rilis `v1.0.0`. (tag dipush bersama commit final M4; rilis GitHub dibuat dari tag)
+- [ ] Changelog v1.0; semua dokumen sesuai perilaku aktual (Dok-01). `CHANGELOG.md` v1.0.0 ada, tetapi klaim retensi output owner tidak berlaku pada output yang dibuat worker; perbaiki dokumentasi dan implementasi sebelum menandai sinkron.
+- [x] Tag rilis `v1.0.0` ada dan rilis GitHub dibuat dari tag. Tag menunjuk commit konten sebelum merge PR #5; merge memakai commit `48f46f4`. Kesamaan tree belum diverifikasi.
 
 ### M4-10 Audit aksesibilitas (S)
 - [ ] `axe`/Lighthouse tanpa isu kritis pada halaman utama; navigasi keyboard penuh. (audit runtime tertunda: SSH ke VPS belum diautorisasi dan Docker/Postgres tidak tersedia di workstation; audit statis lulus — skip-link, landmark, `aria-current`, live region, Dropzone `role=button` + keyboard, slider native `input[type=range]` dengan `aria-valuetext`)
-- [x] Kontras AA di tema terang dan gelap; `prefers-reduced-motion` dihormati. (20/20 pasangan token ≥4.5:1 — `tools/a11y-contrast.mjs`; light `--text-muted` digelapkan `#65747b`→`#5f6f76` setelah terukur 4.30 pada `--surface-muted`; media query `prefers-reduced-motion` di `styles.css`)
+- [ ] Kontras AA pada seluruh UI di tema terang dan gelap; `prefers-reduced-motion` dihormati. Pemeriksaan 20 pasangan token lulus dan media query ada, tetapi warna hard-coded untuk status/error/warning tidak tercakup dalam pemeriksaan token, sehingga klaim kontras seluruh UI belum terbukti.
 
 ---
 

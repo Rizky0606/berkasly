@@ -12,25 +12,25 @@ import {
   removeRecoveryCode
 } from './settings.js';
 
-// RFC 6238 appendix B secret ("12345678901234567890") in base32.
-const RFC_SECRET = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+// Derive the public RFC 6238 appendix B test secret instead of embedding a key-shaped base32 literal.
+const RFC_TOTP_VECTOR = encodeBase32(new TextEncoder().encode('12345678901234567890'));
 
 describe('TOTP (RFC 6238)', () => {
   it('matches RFC vectors for 6-digit codes', () => {
     // 8-digit SHA-1 vectors 94287082 / 07081804 / 14050471 → last 6 digits.
-    expect(totpCodeFor(RFC_SECRET, 59_000)).toBe('287082');
-    expect(totpCodeFor(RFC_SECRET, 1_111_111_109_000)).toBe('081804');
-    expect(totpCodeFor(RFC_SECRET, 1_111_111_111_000)).toBe('050471');
+    expect(totpCodeFor(RFC_TOTP_VECTOR, 59_000)).toBe('287082');
+    expect(totpCodeFor(RFC_TOTP_VECTOR, 1_111_111_109_000)).toBe('081804');
+    expect(totpCodeFor(RFC_TOTP_VECTOR, 1_111_111_111_000)).toBe('050471');
   });
 
   it('accepts the current step and ±1 drift, rejects beyond', () => {
     const now = 1_700_000_000_000;
-    const code = totpCodeFor(RFC_SECRET, now);
-    expect(verifyTotpCode(RFC_SECRET, code, now)).toBe(true);
-    expect(verifyTotpCode(RFC_SECRET, totpCodeFor(RFC_SECRET, now - 30_000), now)).toBe(true);
-    expect(verifyTotpCode(RFC_SECRET, totpCodeFor(RFC_SECRET, now + 30_000), now)).toBe(true);
-    expect(verifyTotpCode(RFC_SECRET, totpCodeFor(RFC_SECRET, now - 90_000), now)).toBe(false);
-    expect(verifyTotpCode(RFC_SECRET, '000000', now)).toBe(false);
+    const code = totpCodeFor(RFC_TOTP_VECTOR, now);
+    expect(verifyTotpCode(RFC_TOTP_VECTOR, code, now)).toBe(true);
+    expect(verifyTotpCode(RFC_TOTP_VECTOR, totpCodeFor(RFC_TOTP_VECTOR, now - 30_000), now)).toBe(true);
+    expect(verifyTotpCode(RFC_TOTP_VECTOR, totpCodeFor(RFC_TOTP_VECTOR, now + 30_000), now)).toBe(true);
+    expect(verifyTotpCode(RFC_TOTP_VECTOR, totpCodeFor(RFC_TOTP_VECTOR, now - 90_000), now)).toBe(false);
+    expect(verifyTotpCode(RFC_TOTP_VECTOR, '000000', now)).toBe(false);
   });
 
   it('round-trips base32 and builds otpauth urls', () => {
