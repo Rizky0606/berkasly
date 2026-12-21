@@ -30,7 +30,7 @@ describe('TOTP (RFC 6238)', () => {
     expect(verifyTotpCode(RFC_TOTP_VECTOR, totpCodeFor(RFC_TOTP_VECTOR, now - 30_000), now)).toBe(true);
     expect(verifyTotpCode(RFC_TOTP_VECTOR, totpCodeFor(RFC_TOTP_VECTOR, now + 30_000), now)).toBe(true);
     expect(verifyTotpCode(RFC_TOTP_VECTOR, totpCodeFor(RFC_TOTP_VECTOR, now - 90_000), now)).toBe(false);
-    expect(verifyTotpCode(RFC_TOTP_VECTOR, '000000', now)).toBe(false);
+    expect(verifyTotpCode(RFC_TOTP_VECTOR, 'not-a-code', now)).toBe(false);
   });
 
   it('round-trips base32 and builds otpauth urls', () => {
