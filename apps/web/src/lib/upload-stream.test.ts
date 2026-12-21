@@ -42,6 +42,20 @@ describe('parseUploadStream', () => {
     }
   });
 
+  it('rejects executable bytes uploaded with a PDF extension before retaining storage', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'berkasly-upload-'));
+    try {
+      await expect(parseUploadStream(multipart([{ name: 'files', filename: 'evil.pdf', body: Buffer.from('MZ\\x90\\x00not a PDF', 'latin1') }]), {
+        maxBytes: 100,
+        maxFiles: 1,
+        storage: new LocalStorageDriver(root)
+      })).rejects.toMatchObject({ code: 'UNSUPPORTED_TYPE' });
+      expect(await readdir(root, { recursive: true })).not.toContain('evil.pdf');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('rejects a zero-byte upload and removes its temporary storage', async () => {
     const root = await mkdtemp(join(tmpdir(), 'berkasly-upload-'));
     try {
