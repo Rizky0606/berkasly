@@ -22,3 +22,8 @@ coverage/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Compiled JS emitted next to sources by tsc (build output; never commit)
+**/*.js
+!**/*.config.js
+**/*.js.map
