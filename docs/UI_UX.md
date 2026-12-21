@@ -10,7 +10,7 @@ Prinsip: **upload → pilih opsi → proses → periksa → download**. Sederhan
 /tools/[slug]          Halaman tool (generik): upload + opsi + proses
 /jobs/[id]             Result workspace: status, preview, perbandingan, download
 /history               Riwayat job & file (filter, pin, hapus)
-/settings              (M4) Retensi default, tema, sesi aktif, 2FA
+/settings              (M4) Retensi default, sesi aktif, ganti password, 2FA (M4-07)
 ```
 
 Kategori navigasi: **Dokumen**, **Gambar**, **PDF**, **Kompres**, (M6: **AI**).

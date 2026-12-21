@@ -5,7 +5,10 @@ import {
   createSessionToken,
   csrfTokenForSession,
   hashToken,
-  tokensEqual
+  removeRecoveryCode,
+  tokensEqual,
+  verifyRecoveryCode,
+  verifyTotpCode
 } from '@berkasly/core';
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -36,7 +39,15 @@ export interface AuthSession {
 
 export interface AuthDatabase {
   user: {
-    findUnique(args: { where: { email: string } }): Promise<{ id: string; email: string; passwordHash: string } | null>;
+    findUnique(args: { where: { email: string } }): Promise<{
+      id: string;
+      email: string;
+      passwordHash: string;
+      totpSecret: string | null;
+      totpEnabled: boolean;
+      totpRecoveryHashes: unknown;
+    } | null>;
+    update(args: { where: { id: string }; data: { totpRecoveryHashes: string[] } }): Promise<unknown>;
   };
   session: {
     create(args: { data: { userId: string; tokenHash: string; userAgent: string | null; ip: string | null; expiresAt: Date } }): Promise<{ id: string }>;
@@ -118,7 +129,7 @@ export function assertMutationProtection(
 
 export async function login(
   database: AuthDatabase,
-  input: { email: string; password: string },
+  input: { email: string; password: string; totpCode?: string },
   context: AuthRequestContext,
   config: { SESSION_SECRET: string; SESSION_TTL_DAYS: number; APP_DOMAIN: string },
   now = new Date()
@@ -151,6 +162,25 @@ export async function login(
 
   clearAttempts(ipAttempts, ipKey);
   clearAttempts(accountAttempts, accountKey);
+
+  // Second factor: password alone must not mint a session when 2FA is on.
+  if (user.totpEnabled) {
+    const code = typeof input.totpCode === 'string' ? input.totpCode.trim() : '';
+    const codeOk = user.totpSecret !== null && /^\d{6}$/u.test(code) && verifyTotpCode(user.totpSecret, code, nowMs);
+    if (!codeOk) {
+      const recovery = typeof input.totpCode === 'string' ? input.totpCode.trim().toUpperCase() : '';
+      const recoveryOk = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/u.test(recovery) && verifyRecoveryCode(recovery, user.totpRecoveryHashes ?? []);
+      if (!recoveryOk) {
+        await database.auditEvent.create({ data: { userId: user.id, type: 'login_failed', ip: context.ip, meta: { reason: 'totp_required' } } });
+        throw new AppError(ErrorCode.UNAUTHORIZED, 'Kode 2FA diperlukan atau salah.');
+      }
+      await database.user.update({
+        where: { id: user.id },
+        data: { totpRecoveryHashes: removeRecoveryCode(recovery, user.totpRecoveryHashes ?? []) }
+      });
+    }
+  }
+
   const token = createSessionToken();
   const expiresAt = new Date(nowMs + config.SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
   const session = await database.session.create({

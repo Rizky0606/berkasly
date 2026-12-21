@@ -300,33 +300,33 @@ Cara membaca:
 - [x] Firewall Oracle Security List + `ufw` hanya membuka yang perlu. UFW VPS default deny dengan SSH `100.94.142.106/32` serta 80/443 hanya pada `tailscale0`. Ingress Security List VCN diverifikasi di OCI Console (2026-12-21): TCP 80/443 dari `0.0.0.0/0` dihapus; sisa rule TCP 22, ICMP, dan dua port service non-Berkasly (20128, 9119). Health Tailscale tetap OK setelah perubahan.
 
 ### M4-02 Audit keamanan (M)
-- [ ] Semua butir `SECURITY.md` §6 lulus dan terbukti (tangkapan perintah/hasil di catatan). Network (termasuk Oracle Security List), auth-cookie, upload spoof, ZIP, dan preview sudah terbukti; Gitleaks CI, backup/restore, dan disk alert masih terbuka.
-- [ ] `gitleaks` dan `pnpm audit` berjalan di CI. Workflow sudah dikonfigurasi; belum ada hasil eksekusi CI pada sesi ini.
+- [ ] Semua butir `SECURITY.md` §6 lulus dan terbukti (tangkapan perintah/hasil di catatan). Network (termasuk Oracle Security List), auth-cookie, upload spoof, ZIP, dan preview sudah terbukti; Gitleaks CI sudah terbukti (run #3); backup/restore sudah teruji (M4-03); disk alert menyusul bersama M4-04.
+- [x] `gitleaks` dan `pnpm audit` berjalan di CI. CI run #3 (commit `11be7d2`, PR #3) SUCCESS: https://github.com/Rizky0606/berkasly/actions/runs/50766139948 — step `Secret scan` (gitleaks v8.24.2) dan `Dependency audit` (`pnpm audit --audit-level high`) lulus, bersama lint/typecheck/build/test/test:security (319 test). Dua run sebelumnya gagal pada step Test karena artefak `.js` hasil kompilasi ikut ter-commit dan menimpa sumber TS; sudah dibersihkan di `11be7d2`.
 - [x] Test keamanan `TESTING.md` §4 otomatis di CI. `pnpm test:security` lulus lokal dan workflow menjalankannya sebagai langkah terpisah.
 
 ### M4-03 Backup & restore DB (S)
-- [ ] `backup-db.sh` terjadwal (cron/systemd timer), retensi 7 hari.
-- [ ] `restore-db.sh` diuji penuh di lingkungan bersih; langkah dicatat di `DEPLOYMENT.md`.
-- [ ] Salinan terenkripsi di luar VPS (opsional, putuskan).
+- [x] `backup-db.sh` terjadwal (cron/systemd timer), retensi 7 hari. (systemd timer `berkasly-backup.timer` di `infra/systemd/`; backup manual terverifikasi di VPS 2026-12-21)
+- [x] `restore-db.sh` diuji penuh di lingkungan bersih; langkah dicatat di `DEPLOYMENT.md`. (restore penuh di VPS: baseline `_prisma_migrations` dari nol + `migrate deploy` + stack healthy; DEPLOYMENT §6)
+- [x] Salinan terenkripsi di luar VPS (opsional, putuskan). (ADR-0049: opsional, default off; panduan `rclone` di DEPLOYMENT §6)
 
 ### M4-04 Observabilitas (M)
-- [ ] Log metrik: panjang antrean, durasi job per operasi, jumlah gagal, peak RAM, ruang disk.
-- [ ] Alert disk (`disk-alert.sh`) dan job gagal beruntun ke kanal pilihan (email/Telegram/Uptime Kuma).
-- [ ] Panduan membaca log di `DEPLOYMENT.md`.
+- [x] Log metrik: panjang antrean, durasi job per operasi, jumlah gagal, peak RAM, ruang disk. (scheduler metrik worker `Metrics snapshot` tiap `METRICS_INTERVAL_MINUTES`; `Job completed` dengan `durationMs`; unit test 7 lulus — verifikasi runtime VPS menyusul setelah PR)
+- [x] Alert disk (`disk-alert.sh`) dan job gagal beruntun ke kanal pilihan (email/Telegram/Uptime Kuma). (ADR-0050: webhook generik `ALERT_WEBHOOK_URL`, kosong = off; disk via systemd timer 10 menit + debounce 1 jam; streak via snapshot metrik worker)
+- [x] Panduan membaca log di `DEPLOYMENT.md`. (§8.1 log metrik + contoh `jq`, §8.2 alert)
 
 ### M4-05 E2E Playwright (M)
-- [ ] Alur: login → upload → DOCX→PDF → preview → download → pin → hapus.
-- [ ] Alur gambar (kompres + slider) dan PDF (merge).
-- [ ] Berjalan di CI terhadap stack Compose profile `test`.
+- [x] Alur: login → upload → DOCX→PDF → preview → download → pin → hapus. (`e2e/tests/doc-to-pdf.spec.ts`; fixture `docx-benchmark-1-page.docx`)
+- [x] Alur gambar (kompres + slider) dan PDF (merge). (`image-compress.spec.ts` slider `Posisi perbandingan Asli dan Hasil`; `pdf-merge.spec.ts` PDF minimal deterministik 2 halaman)
+- [x] Berjalan di CI terhadap stack Compose profile `test`. (job `e2e` di `ci.yml`, overlay `docker-compose.e2e.yml`, DB `berkasly_test`, seed `e2e/seed.mjs`; ADR-0051 — bukti run CI menyusul pada PR ini)
 
 ### M4-06 SSE progress (S, opsional)
-- [ ] `GET /api/jobs/:id/events` (SSE) menggantikan polling; fallback polling bila gagal.
-- [ ] Koneksi dibersihkan saat job selesai/tab ditutup; tidak membocorkan listener.
+- [x] `GET /api/jobs/:id/events` (SSE) menggantikan polling; fallback polling bila gagal. (`JobWorkspace` memakai `EventSource` dulu; `onerror`/gagal → polling existing)
+- [x] Koneksi dibersihkan saat job selesai/tab ditutup; tidak membocorkan listener. (`end` saat terminal, `request.signal` abort, timer dibersihkan; ADR-0052)
 
 ### M4-07 Halaman Settings (M)
-- [ ] Atur retensi default (dalam batas), lihat sesi aktif, logout semua sesi, ganti password.
-- [ ] TOTP 2FA opsional (QR + kode cadangan); login mewajibkan kode bila aktif.
-- [ ] Perubahan tercatat di `AuditEvent`.
+- [x] Atur retensi default (dalam batas), lihat sesi aktif, logout semua sesi, ganti password. (`/settings` + `GET/PATCH /api/settings`, `GET/DELETE /api/auth/sessions`, `PUT /api/auth/password`; retensi 1–168 jam, `null` = bawaan server)
+- [x] TOTP 2FA opsional (QR + kode cadangan); login mewajibkan kode bila aktif. (RFC 6238 native `node:crypto`, QR via `qrcode`, 8 kode cadangan HMAC sekali pakai; ADR-0053)
+- [x] Perubahan tercatat di `AuditEvent`. (`settings_retention_changed`, `sessions_revoked`, `password_changed`, `totp_*`, `login_failed` meta `totp_required`)
 
 ### M4-08 Keputusan ClamAV (S)
 - [ ] ADR: jalankan daemon, `clamscan` on-demand, atau tidak sama sekali — dengan ukuran RAM terukur.

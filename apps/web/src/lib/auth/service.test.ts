@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { hashToken, csrfTokenForSession } from '@berkasly/core';
+import { generateTotpSecret, hashToken, csrfTokenForSession, totpCodeFor } from '@berkasly/core';
 
 import {
   authenticateSession,
@@ -17,9 +17,12 @@ const config = {
   APP_DOMAIN: 'localhost'
 };
 
-function databaseFor(user: { id: string; email: string; passwordHash: string } | null) {
+function databaseFor(user: { id: string; email: string; passwordHash: string } | null, totp: { totpSecret: string | null; totpEnabled: boolean; totpRecoveryHashes: unknown } = { totpSecret: null, totpEnabled: false, totpRecoveryHashes: null }) {
   return {
-    user: { findUnique: vi.fn().mockResolvedValue(user) },
+    user: {
+      findUnique: vi.fn().mockResolvedValue(user === null ? null : { ...user, ...totp }),
+      update: vi.fn()
+    },
     session: {
       create: vi.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: 'session-id', ...data })),
       findUnique: vi.fn(),
@@ -61,6 +64,37 @@ describe('auth service', () => {
     }
     await expect(login(database, { email: 'owner@example.com', password: 'wrong' }, { ip: '127.0.0.9', userAgent: null }, config)).rejects.toMatchObject({ code: 'RATE_LIMITED' });
     expect(database.auditEvent.create).toHaveBeenCalledTimes(6);
+  });
+
+  it('rejects password-only login when 2FA is enabled and accepts a valid code', async () => {
+    const secret = generateTotpSecret();
+    const database = databaseFor(
+      { id: 'owner-id', email: 'owner@example.com', passwordHash: await hashOwnerPassword('right') },
+      { totpSecret: secret, totpEnabled: true, totpRecoveryHashes: [] }
+    );
+    const context = { ip: '127.0.0.4', userAgent: null };
+
+    await expect(login(database, { email: 'owner@example.com', password: 'right' }, context, config))
+      .rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    expect(database.auditEvent.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ type: 'login_failed', meta: { reason: 'totp_required' } }) }));
+
+    const session = await login(database, { email: 'owner@example.com', password: 'right', totpCode: totpCodeFor(secret, Date.now()) }, context, config);
+    expect(session.user.id).toBe('owner-id');
+  });
+
+  it('accepts a recovery code once and burns it', async () => {
+    const { generateRecoveryCodes } = await import('@berkasly/core');
+    const codes = generateRecoveryCodes();
+    const secret = generateTotpSecret();
+    const database = databaseFor(
+      { id: 'owner-id', email: 'owner@example.com', passwordHash: await hashOwnerPassword('right') },
+      { totpSecret: secret, totpEnabled: true, totpRecoveryHashes: codes.map((entry) => entry.hash) }
+    );
+
+    const session = await login(database, { email: 'owner@example.com', password: 'right', totpCode: codes[0]!.code }, { ip: '127.0.0.5', userAgent: null }, config);
+    expect(session.user.id).toBe('owner-id');
+    const updateCall = database.user.update.mock.calls[0]?.[0] as { data: { totpRecoveryHashes: string[] } } | undefined;
+    expect(updateCall?.data.totpRecoveryHashes).toHaveLength(codes.length - 1);
   });
 
   it('records logout and deletes only the matching owner session', async () => {

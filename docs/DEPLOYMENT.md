@@ -114,18 +114,47 @@ Worker image tuning memakai `SHARP_CONCURRENCY=2` dan `SHARP_CACHE_MEMORY_MB=100
 
 | Apa | Cara | Frekuensi | Retensi |
 |---|---|---|---|
-| PostgreSQL | `infra/scripts/backup-db.sh` (`pg_dump -Fc`, gzip) | Harian (systemd timer/cron) | 7 hari |
+| PostgreSQL | `infra/scripts/backup-db.sh` (`pg_dump -Fc`, gzip) | Harian (systemd timer) | 7 hari |
 | `.env` + Caddyfile | Salin terenkripsi ke luar VPS (password manager/secret store) | Saat berubah | — |
 | File pengguna | Tidak di-backup (sementara) | — | — |
 
-Restore: `restore-db.sh <file>` ke database kosong lalu `pnpm db:deploy`. **Uji restore** minimal sekali di M4-03.
+Backup harian memakai systemd timer (unit di `infra/systemd/`):
+
+```bash
+sudo cp infra/systemd/berkasly-backup-{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now berkasly-backup.timer
+```
+
+Arsip tersimpan di `/var/backups/berkasly/berkasly-<UTC>.dump.gz` dengan retensi 7 hari (dihapus otomatis). Jalankan manual: `sudo bash infra/scripts/backup-db.sh .env docker-compose.yml /var/backups/berkasly`.
+
+Prosedur restore (wajib berhenti dulu `web` dan `worker`):
+
+```bash
+docker compose -f docker-compose.yml stop web worker
+echo berkasly | sudo bash infra/scripts/restore-db.sh /var/backups/berkasly/<file>.dump.gz .env docker-compose.yml
+docker compose -f docker-compose.yml up -d
+```
+
+`restore-db.sh` melakukan: integritas gzip → konfirmasi interaktif (ketik nama DB) → `pg_restore --clean --if-exists` dari stdin → baseline `_prisma_migrations` (`pg_dump` tidak menyertakan tabel itu) → `prisma migrate deploy` → cetak instruksi start ulang.
+
+**Uji restore** (M4-03, VPS 2026-12-21): backup menghasilkan arsip 5.257 byte; `pg_restore --list` memuat 6 tabel + TABLE DATA; restore penuh dijalankan pada deployment aktif setelah `stop web worker`, `_prisma_migrations` dibaseline ulang dari nol, `migrate deploy` melaporkan *No pending migrations*, stack `up -d` kembali 6/6 healthy dan `GET /api/health` → `{"status":"ok"}` dengan data (1 user, 4 StoredFile) utuh.
+
+**Salinan di luar VPS (opsional, default off):** bila diaktifkan, sinkronkan arsip dengan `rclone` ke penyimpanan pribadi dan enkripsi di sisi klien:
+
+```bash
+rclone config create berkasly-backup <remote>   # konfigurasi remote tersimpan di host, bukan repo
+rclone copy /var/backups/berkasly berkasly-backup:berkasly-db --transfers 1
+```
+
+Enkripsi sebelum kirim bila remote tidak terenkripsi: `rclone crypt` di atas remote biasa. Jangan menyimpan kredensial remote di dalam repo atau `.env` aplikasi.
 
 ## 7. Pembaruan
 
 ```bash
 git pull
 docker compose -f docker-compose.yml build
-docker compose -f docker-compose.yml run --rm web pnpm db:deploy   # migrasi dulu
+# migrasi dulu (Prisma CLI + schema tersedia di image worker):
+docker compose -f docker-compose.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
 docker compose -f docker-compose.yml up -d
 docker compose -f docker-compose.yml ps
 ```
@@ -141,6 +170,33 @@ docker compose -f docker-compose.yml logs -f --tail=200 worker
 docker stats --no-stream
 df -h /var/lib/docker
 docker compose -f docker-compose.yml exec redis redis-cli llen bull:heavy:wait
+```
+
+### 8.1 Log metrik worker (M4-04)
+
+Worker mencatat tiga jenis baris JSON (pino) yang relevan untuk operasi:
+
+- **`Metrics snapshot`** — tiap `METRICS_INTERVAL_MINUTES` (default 5). Field: `queuedepth.heavy/light` (`waiting`/`active`/`failed`), `failedLast24h` (job `FAILED` 24 jam terakhir), `failedStreak` (kegagalan beruntun terakhir), `diskFreeMb`, `diskUsedPct`, `rssMb` (RSS proses worker), `cgroupPeakRssMb` (puncak cgroup, bila tersedia).
+- **`Job completed`** — tiap job sukses: `jobId`, `operation`, `durationMs`, `filesTotal`, `filesCompleted`. Durasi per operasi dapat diagregasi dengan `jq 'select(.msg=="Job completed") | {op: .operation, d: .durationMs}'` lalu dihitung rata-rata/p95-nya.
+- **`Job processing failed`** — job gagal, sertai `errorCode`.
+
+Contoh filter:
+
+```bash
+docker compose -f docker-compose.yml logs --tail=5000 worker 2>/dev/null | jq -c 'select(.msg=="Metrics snapshot") | {q: .queuedepth, fail24h: .failedLast24h, disk: .diskUsedPct, rss: .rssMb, peak: .cgroupPeakRssMb}'
+docker compose -f docker-compose.yml logs --tail=5000 worker 2>/dev/null | jq -c 'select(.msg=="Job completed") | {op: .operation, ms: .durationMs}'
+```
+
+### 8.2 Alert disk dan job gagal beruntun (M4-04)
+
+Dua jalur alert, keduanya menekan `ALERT_WEBHOOK_URL` (JSON `{content, text}` — kompatibel Discord/Uptime Kuma/gateway Telegram). Kosong = alert mati.
+
+- **Disk**: `infra/scripts/disk-alert.sh` (systemd timer `berkasly-disk-alert.timer`, tiap 10 menit) — `df` pada `/var/lib/docker`; alert bila `DISK_ALERT_PCT` (default 80) terlampaui, debounce 1 alert/jam.
+- **Job gagal beruntun**: worker menghitung `failedStreak` pada snapshot metrik; alert bila ≥ `ALERT_CONSECUTIVE_FAILURES` (default 3).
+
+```bash
+sudo cp infra/systemd/berkasly-disk-alert-{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now berkasly-disk-alert.timer
 ```
 
 ## 9. Runbook insiden umum

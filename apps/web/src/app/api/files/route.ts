@@ -4,6 +4,7 @@ import { parseUploadStream, deleteUploadedParts } from '../../../lib/upload-stre
 import { createOriginalFiles, createStorageDriver } from '../../../lib/files/service.js';
 import { assertSufficientStorage, checkDisk } from '../../../lib/health.js';
 import { requireMutationProtection, requireSession } from '../../../lib/auth/request.js';
+import { getSettings } from '../../../lib/auth/settings-service.js';
 import { errorResponse } from '../../../lib/http.js';
 import { getServerRuntime } from '../../../lib/server.js';
 
@@ -14,7 +15,14 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
     const session = await requireSession(request);
     requireMutationProtection(request, session.token);
-    const { config, database, logger } = getServerRuntime();
+    const { config: baseConfig, database, logger } = getServerRuntime();
+    // Owner retention defaults (M4-07) override env TTLs; null keeps the env value.
+    const settings = await getSettings(database, session.user.id);
+    const config = {
+      ...baseConfig,
+      UPLOAD_TTL_HOURS: settings.retentionUploadHours ?? baseConfig.UPLOAD_TTL_HOURS,
+      OUTPUT_TTL_HOURS: settings.retentionOutputHours ?? baseConfig.OUTPUT_TTL_HOURS
+    };
     const storage = createStorageDriver(config);
     const disk = await checkDisk(config.DATA_DIR, config.MIN_FREE_DISK_MB);
     if (disk.status !== 'ok') {

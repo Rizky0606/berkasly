@@ -609,6 +609,13 @@ export async function processJob(
     });
      if (completed.count === 0) throw new AppError(ErrorCode.CANCELLED, 'Pekerjaan dibatalkan.');
      createdOutputs = [];
+     dependencies.logger.info({
+       jobId: job.id,
+       operation: job.operation,
+       durationMs: now().getTime() - startedAt.getTime(),
+       filesTotal: job.inputs.length,
+       filesCompleted: successfulFiles
+     }, 'Job completed');
   } catch (error) {
     timedOut = timedOut || (timeoutCheck?.() ?? false);
     const safeError = safeWorkerError(error, timedOut, jobAbort.signal.aborted);

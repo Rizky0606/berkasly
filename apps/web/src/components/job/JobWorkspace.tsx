@@ -116,7 +116,16 @@ export default function JobWorkspace({ jobId }: Readonly<{ jobId: string }>) {
     let active = true;
     let timer: number | undefined;
     let pollCount = 0;
+    let source: EventSource | undefined;
+    let pollFallback = false;
     const controller = new AbortController();
+
+    function schedulePoll(): void {
+      if (!active) return;
+      const delay = pollDelay(pollCount);
+      pollCount += 1;
+      timer = window.setTimeout(() => void load(), delay);
+    }
 
     async function load(): Promise<void> {
       try {
@@ -129,11 +138,8 @@ export default function JobWorkspace({ jobId }: Readonly<{ jobId: string }>) {
         setJob(nextJob);
         setState('ready');
         setError(null);
-        if (!isTerminal(nextJob.status)) {
-          const delay = pollDelay(pollCount);
-          pollCount += 1;
-          timer = window.setTimeout(() => void load(), delay);
-        }
+        if (!pollFallback && !isTerminal(nextJob.status) && source === undefined) startStream();
+        if (!isTerminal(nextJob.status) && pollFallback) schedulePoll();
       } catch (caught: unknown) {
         if (!active || (caught instanceof DOMException && caught.name === 'AbortError')) return;
         setState('error');
@@ -141,11 +147,41 @@ export default function JobWorkspace({ jobId }: Readonly<{ jobId: string }>) {
       }
     }
 
+    // SSE first; EventSource reconnects on its own. Any failure (proxy, 4xx) or
+    // unexpected close before a terminal event falls back to polling.
+    function startStream(): void {
+      source = new EventSource(`/api/jobs/${encodeURIComponent(jobId)}/events`);
+      source.addEventListener('job', (event: MessageEvent<string>) => {
+        try {
+          const payload: unknown = JSON.parse(event.data);
+          if (typeof payload !== 'object' || payload === null || !('id' in payload) || typeof payload.id !== 'string') throw new Error(jobMessages.loadFailed);
+          if (!active) return;
+          setJob(payload as JobDto);
+          setState('ready');
+          setError(null);
+        } catch { /* keep last good state */ }
+      });
+      source.addEventListener('end', () => {
+        // Terminal or gone: refresh once over HTTP to confirm final state, then stop.
+        source?.close();
+        source = undefined;
+        void load();
+      });
+      source.onerror = () => {
+        source?.close();
+        source = undefined;
+        if (!active) return;
+        pollFallback = true;
+        schedulePoll();
+      };
+    }
+
     void load();
     return () => {
       active = false;
       controller.abort();
       if (timer !== undefined) window.clearTimeout(timer);
+      source?.close();
     };
   }, [jobId, reloadKey]);
 

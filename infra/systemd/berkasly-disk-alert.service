@@ -1,0 +1,10 @@
+# Disk usage alert every 10 minutes; posts to ALERT_WEBHOOK_URL when set.
+#   sudo cp infra/systemd/berkasly-disk-alert-* /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now berkasly-disk-alert.timer
+[Unit]
+Description=Berkasly disk usage alert (threshold + webhook)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/ubuntu/berkasly-m4-01
+ExecStart=/usr/bin/sudo /usr/bin/env bash infra/scripts/disk-alert.sh .env docker-compose.yml

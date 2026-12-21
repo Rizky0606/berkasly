@@ -13,6 +13,7 @@ const runtimeGlobals = {
   URL: 'readonly',
   clearInterval: 'readonly',
   clearTimeout: 'readonly',
+  console: 'readonly',
   fetch: 'readonly',
   process: 'readonly',
   setInterval: 'readonly',

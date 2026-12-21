@@ -22,13 +22,18 @@ enum JobStatus {
 }
 
 model User {
-  id           String       @id @default(uuid()) @db.Uuid
-  email        String       @unique
-  passwordHash String
-  createdAt    DateTime     @default(now()) @db.Timestamptz(6)
-  sessions     Session[]
-  files        StoredFile[]
-  jobs         Job[]
+  id                   String       @id @default(uuid()) @db.Uuid
+  email                String       @unique
+  passwordHash         String
+  retentionUploadHours Int?
+  retentionOutputHours Int?
+  totpSecret           String?
+  totpEnabled          Boolean      @default(false)
+  totpRecoveryHashes   Json?
+  createdAt            DateTime     @default(now()) @db.Timestamptz(6)
+  sessions             Session[]
+  files                StoredFile[]
+  jobs                 Job[]
 }
 
 model Session {

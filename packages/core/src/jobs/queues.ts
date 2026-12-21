@@ -17,10 +17,17 @@ export interface JobQueue {
   getJob(jobId: string): Promise<{ remove(): Promise<void> } | undefined>;
 }
 
+export interface QueueCounts {
+  waiting: number;
+  active: number;
+  failed: number;
+}
+
 export interface JobQueueBroker {
   enqueue(queue: QueueName, data: QueueJobData): Promise<void>;
   remove(queue: QueueName, jobId: string): Promise<void>;
   has(queue: QueueName, jobId: string): Promise<boolean>;
+  counts(): Promise<Record<QueueName, QueueCounts>>;
   close(): Promise<void>;
 }
 
@@ -88,6 +95,15 @@ export function createJobQueues(redisUrl: string): JobQueues {
     },
     async has(name, jobId) {
       return (await queues[name].getJob(jobId)) !== undefined;
+    },
+    async counts() {
+      const [heavyCounts, lightCounts] = await Promise.all([heavy.getJobCounts(), light.getJobCounts()]);
+      const pick = (counts: { waiting?: number; active?: number; failed?: number }): QueueCounts => ({
+        waiting: counts.waiting ?? 0,
+        active: counts.active ?? 0,
+        failed: counts.failed ?? 0
+      });
+      return { heavy: pick(heavyCounts), light: pick(lightCounts) };
     },
     async ping() {
       await Promise.all([heavy.getJobCounts(), light.getJobCounts()]);

@@ -7,7 +7,9 @@ const SESSION_TOKEN_BYTES = 32;
 
 export const loginInputSchema = z.object({
   email: z.email(),
-  password: z.string().min(1).max(1024)
+  password: z.string().min(1).max(1024),
+  // Optional second factor; required by the service when the account has 2FA on.
+  totpCode: z.string().min(1).max(16).optional()
 });
 
 export type LoginInput = z.infer<typeof loginInputSchema>;
