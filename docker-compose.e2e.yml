@@ -1,0 +1,32 @@
+# Berkasly — overlay Compose untuk E2E (profile `test`).
+# Dipakai HANYA lewat: docker compose -f docker-compose.yml -f docker-compose.e2e.yml ...
+# Tidak pernah dimuat di produksi; tanpa file ini stack produksi tidak berubah.
+# Perbedaan dari produksi: database terpisah (berkasly_test, docs/TESTING.md §6),
+# port web/postgres di-publish ke localhost runner CI, dan caddy tidak dijalankan
+# (Playwright menarget web langsung di http://127.0.0.1:3100).
+
+services:
+  web:
+    profiles: ["test"]
+    ports:
+      - "127.0.0.1:3100:3000"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-berkasly}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}@postgres:5432/berkasly_test
+
+  worker:
+    profiles: ["test"]
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-berkasly}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}@postgres:5432/berkasly_test
+
+  postgres:
+    profiles: ["test"]
+    environment:
+      POSTGRES_DB: berkasly_test
+    ports:
+      - "127.0.0.1:5433:5432"
+
+  redis:
+    profiles: ["test"]
+
+  gotenberg:
+    profiles: ["test"]

@@ -7,7 +7,7 @@
 | Unit | Vitest | Validasi (magic bytes, limit), parser rentang halaman, algoritma target-size (dengan adapter palsu), state machine, StorageDriver (path-safety), config | Tiap commit |
 | Adapter | Vitest + fixture nyata + engine terpasang | Tiap adapter: input valid, input rusak, di atas limit, timeout, verifikasi output | PR, tag `@engine` |
 | Integration | Vitest + Postgres/Redis/Gotenberg (Compose) | Buat job → worker → output terverifikasi → cleanup bersih | PR/nightly |
-| E2E | Playwright | Login, upload, jalankan tool, preview muncul, download, pin, hapus | Sebelum rilis |
+| E2E | Playwright | Login, upload, jalankan tool, preview muncul, download, pin, hapus | PR (job CI `e2e`) & sebelum rilis |
 | Keamanan | Skrip + test khusus | Lihat §4 | Sebelum rilis & setelah ubah upload/storage |
 | Performa | `tools/bench` | Waktu dan peak RAM per operasi/fixture | Setelah ubah engine, tiap milestone |
 
@@ -53,16 +53,36 @@ Aturan: jangan memakai dokumen pribadi/rahasia sebagai fixture.
 ## 5. Cakupan dan gerbang kualitas
 
 - Skrip `pnpm test:security` menjalankan test akses, autentikasi, CSRF, upload/magic-byte, file streaming, preview, ZIP, dan storage yang dirujuk di §4. CI menjalankannya sebagai langkah terpisah setelah test normal.
-- Gerbang PR: `lint`, `typecheck`, unit + adapter + integration (yang relevan) hijau, serta `test:security` hijau.
+- Gerbang PR: `lint`, `typecheck`, unit + adapter + integration (yang relevan) hijau, `test:security` hijau, dan job `e2e` (Playwright terhadap stack profile `test`) hijau.
 - Target cakupan awal: ≥ 80% baris untuk `packages/core` (validation, adapters, jobs); UI diukur lewat e2e alur utama.
 - Regresi: setiap bug → test (T-03).
 - Update engine/image: jalankan seluruh corpus + bench dan bandingkan dengan baseline (`tools/bench/baseline.json`).
 
 ## 6. Data uji dan lingkungan
 
-- Integration/e2e memakai database dan direktori storage terpisah (`berkasly_test`, `/tmp/berkasly-test`), dibersihkan tiap run.
-- Gotenberg di Compose profile `test`.
+- Integration memakai database terpisah; e2e memakai database `berkasly_test` (overlay Compose, dibersihkan tiap run via `docker compose down -v`).
+- Gotenberg ikut stack E2E lewat profile `test` (`docker-compose.e2e.yml`, tidak pernah dimuat di produksi).
 - Jalankan juga **sekali di VPS ARM64 sebenarnya** pada setiap milestone (`infra/scripts/check-arm64.sh` + corpus), karena perilaku/codec bisa berbeda dari mesin dev.
+
+## 6.1 E2E Playwright (M4-05)
+
+Paket `e2e/` berisi tiga alur (dijalankan `workers: 1` agar saling tidak menimpa data):
+
+1. `doc-to-pdf.spec.ts` — login → upload `docx-benchmark-1-page.docx` → DOCX→PDF → preview PDF.js → download arsip ZIP → pin file → hapus job di riwayat.
+2. `image-compress.spec.ts` — kompres JPEG (`image-exif-orientation-6.jpg`) → slider perbandingan asli/hasil bisa digeser.
+3. `pdf-merge.spec.ts` — gabungkan dua PDF minimal (dibuat deterministik di test, tanpa fixture biner) → preview 2 halaman.
+
+Menjalankan lokal (butuh Docker; stack meniru produksi):
+
+```bash
+# .env dari .env.example, lalu:
+docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis gotenberg web worker
+docker compose -f docker-compose.yml -f docker-compose.e2e.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
+E2E_DATABASE_URL=postgresql://berkasly:<password>@127.0.0.1:5433/berkasly_test node e2e/seed.mjs
+pnpm test:e2e   # E2E_BASE_URL default http://127.0.0.1:3100
+```
+
+CI menjalankan job `e2e` (setelah job `quality` hijau) terhadap stack Compose profile `test` yang sama; laporan Playwright diunggah sebagai artefak saat gagal. Kredensial owner E2E di-set lewat env `E2E_OWNER_EMAIL`/`E2E_OWNER_PASSWORD` dan di-seed oleh `e2e/seed.mjs` (hash argon2id profil sama dengan `hashOwnerPassword`).
 
 ## 7. Benchmark
 

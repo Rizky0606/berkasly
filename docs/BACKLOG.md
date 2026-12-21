@@ -315,9 +315,9 @@ Cara membaca:
 - [x] Panduan membaca log di `DEPLOYMENT.md`. (§8.1 log metrik + contoh `jq`, §8.2 alert)
 
 ### M4-05 E2E Playwright (M)
-- [ ] Alur: login → upload → DOCX→PDF → preview → download → pin → hapus.
-- [ ] Alur gambar (kompres + slider) dan PDF (merge).
-- [ ] Berjalan di CI terhadap stack Compose profile `test`.
+- [x] Alur: login → upload → DOCX→PDF → preview → download → pin → hapus. (`e2e/tests/doc-to-pdf.spec.ts`; fixture `docx-benchmark-1-page.docx`)
+- [x] Alur gambar (kompres + slider) dan PDF (merge). (`image-compress.spec.ts` slider `Posisi perbandingan Asli dan Hasil`; `pdf-merge.spec.ts` PDF minimal deterministik 2 halaman)
+- [x] Berjalan di CI terhadap stack Compose profile `test`. (job `e2e` di `ci.yml`, overlay `docker-compose.e2e.yml`, DB `berkasly_test`, seed `e2e/seed.mjs`; ADR-0051 — bukti run CI menyusul pada PR ini)
 
 ### M4-06 SSE progress (S, opsional)
 - [ ] `GET /api/jobs/:id/events` (SSE) menggantikan polling; fallback polling bila gagal.

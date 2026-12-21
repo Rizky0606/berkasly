@@ -14,7 +14,7 @@
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "test:security": "vitest run apps/web/src/middleware.test.ts apps/web/src/lib/auth/service.test.ts apps/web/src/lib/upload-stream.test.ts apps/web/src/app/api/auth/login/route.test.ts apps/web/src/lib/files/service.test.ts apps/web/src/lib/files/file-stream.test.ts apps/web/src/lib/files/stream-route.test.ts apps/web/src/lib/jobs/archive.test.ts apps/web/src/app/api/files/[id]/download/route.test.ts apps/web/src/app/api/files/[id]/preview/route.test.ts apps/web/src/app/api/jobs/[id]/retry/route.test.ts apps/web/src/app/api/auth/logout/route.test.ts packages/core/src/adapters/archive/zip-extract.test.ts packages/core/src/validation/magic.test.ts packages/core/src/storage/local.test.ts packages/core/src/storage/keys.test.ts",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test --config e2e/playwright.config.ts",
     "db:migrate": "pnpm --filter @berkasly/db prisma migrate dev",
     "db:deploy": "pnpm --filter @berkasly/db prisma migrate deploy",
     "db:studio": "pnpm --filter @berkasly/db prisma studio",

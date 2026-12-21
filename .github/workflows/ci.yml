@@ -37,3 +37,77 @@ jobs:
         run: pnpm test
       - name: Security tests
         run: pnpm test:security
+
+  e2e:
+    runs-on: ubuntu-24.04
+    needs: quality
+    env:
+      POSTGRES_USER: berkasly
+      POSTGRES_PASSWORD: e2e-local-password
+      POSTGRES_DB: berkasly_test
+      E2E_OWNER_EMAIL: owner@e2e.test
+      E2E_OWNER_PASSWORD: e2e-owner-password
+      E2E_DATABASE_URL: postgresql://berkasly:e2e-local-password@127.0.0.1:5433/berkasly_test
+      E2E_BASE_URL: http://127.0.0.1:3100
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.30.1
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26.15.1
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Prepare test .env
+        run: |
+          sed -e 's|^OWNER_EMAIL=.*|OWNER_EMAIL=owner@e2e.test|' \
+              -e 's|^OWNER_PASSWORD_HASH=.*|OWNER_PASSWORD_HASH=placeholder-replaced-after-seed|' \
+              -e 's|^SESSION_SECRET=.*|SESSION_SECRET=e2e-session-secret-0123456789abcdef|' \
+              -e 's|^APP_DOMAIN=.*|APP_DOMAIN=berkasly.local|' \
+              -e 's|^CADDY_BIND_IP=.*|CADDY_BIND_IP=127.0.0.1|' \
+              .env.example > .env
+      - name: Start Compose profile test
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis gotenberg web worker
+      - name: Migrate test database
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
+      - name: Seed owner
+        run: |
+          for i in $(seq 1 30); do
+            if pg_isready -h 127.0.0.1 -p 5433 -U berkasly -d berkasly_test >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          node e2e/seed.mjs
+      - name: Wait for web health
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3100/api/health >/dev/null 2>&1; then echo healthy; exit 0; fi
+            sleep 2
+          done
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml ps
+          exit 1
+      - name: Install Playwright browser
+        run: |
+          cd e2e
+          npx playwright install --with-deps chromium
+      - name: Run E2E
+        run: |
+          cd e2e
+          npx playwright test
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: e2e/playwright-report/
+          retention-days: 7
+      - name: Stop Compose
+        if: always()
+        run: |
+          docker compose -f docker-compose.yml -f docker-compose.e2e.yml down -v || true
