@@ -2,6 +2,7 @@
 # Bila memakai Tailscale saja, ganti blok ini dengan hostname tailnet dan batasi listener (lihat docs/DEPLOYMENT.md §2).
 
 {$APP_DOMAIN} {
+	tls internal
 	encode zstd gzip
 
 	# Klien mengunggah per file, jadi batas body = MAX_UPLOAD_MB + margin (sesuaikan dengan .env).
@@ -13,6 +14,7 @@
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "no-referrer"
+		+Content-Security-Policy "frame-ancestors 'none';"
 		X-Frame-Options "DENY"
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 		-Server

@@ -23,9 +23,15 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Secret scan
+        run: docker run --rm -v "${{ github.workspace }}:/repo" zricethezav/gitleaks:v8.24.2 detect --source=/repo --no-banner --redact
+      - name: Dependency audit
+        run: pnpm audit --audit-level high
       - name: Lint
         run: pnpm lint
       - name: Typecheck
         run: pnpm typecheck
       - name: Test
         run: pnpm test
+      - name: Security tests
+        run: pnpm test:security

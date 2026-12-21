@@ -8,3 +8,5 @@ allowBuilds:
   prisma: true
 minimumReleaseAgeExclude:
   - bullmq@6.9.0
+overrides:
+  effect: 3.22.1
