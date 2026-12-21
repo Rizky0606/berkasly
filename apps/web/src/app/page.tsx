@@ -34,7 +34,7 @@ function CatalogPlaceholder({ state, onRetry }: Readonly<{ state: CatalogState; 
     return (
       <div className="catalog-state" role="alert">
         <span className="state-icon" aria-hidden="true">!</span>
-        <h3>{homeMessages.states.errorTitle}</h3>
+        <h2>{homeMessages.states.errorTitle}</h2>
         <p>{homeMessages.states.errorDescription}</p>
         <button type="button" className="button-secondary" onClick={onRetry}>{homeMessages.states.retry}</button>
       </div>
