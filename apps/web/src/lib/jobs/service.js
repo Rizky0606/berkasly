@@ -1,0 +1,188 @@
+import { createJobQueues, createLogger, JOB_OPERATIONS, AppError, ErrorCode, assertJobTransition, isQueueName, jobCreateInputSchema, resourceClassForOperation } from '@berkasly/core';
+import { FileRole, JobStatus } from '@berkasly/db';
+import { randomUUID } from 'node:crypto';
+import { toFileDto } from '../files/service.js';
+const UUID_SCHEMA = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+const JOB_SELECT = {
+    id: true, userId: true, operation: true, queue: true, status: true, stage: true, options: true,
+    warnings: true, metrics: true, errorCode: true, errorMessage: true, attempts: true,
+    queuedAt: true, startedAt: true, finishedAt: true, createdAt: true,
+    inputs: { include: { file: true }, orderBy: { position: 'asc' } }, outputs: true
+};
+let queues;
+export function jobQueueBroker(config) {
+    queues ??= createJobQueues(config.REDIS_URL);
+    return queues;
+}
+function broker(config) {
+    return jobQueueBroker(config);
+}
+export function toJobDto(job) {
+    const files = job.outputs.map(toFileDto);
+    const warnings = Array.isArray(job.warnings) ? job.warnings.flatMap((value) => {
+        if (typeof value !== 'object' || value === null || Array.isArray(value))
+            return [];
+        const warning = value;
+        return typeof warning.code === 'string' && typeof warning.message === 'string'
+            ? [{ code: warning.code, message: warning.message, ...(warning.details === undefined ? {} : { details: warning.details }) }]
+            : [];
+    }) : [];
+    const metrics = {};
+    if (typeof job.metrics === 'object' && job.metrics !== null && !Array.isArray(job.metrics)) {
+        for (const [key, value] of Object.entries(job.metrics)) {
+            if (typeof value === 'string' || (typeof value === 'number' && Number.isFinite(value)))
+                metrics[key] = value;
+        }
+    }
+    const dto = {
+        id: job.id, operation: job.operation, status: job.status, stage: job.stage, options: job.options,
+        inputs: job.inputs.map(({ file }) => toFileDto(file)),
+        outputs: files.filter((file) => file.role === 'OUTPUT'),
+        previews: files.filter((file) => file.role === 'PREVIEW'),
+        warnings, queuedAt: job.queuedAt.toISOString(),
+        ...(job.startedAt === null ? {} : { startedAt: job.startedAt.toISOString() }),
+        ...(job.finishedAt === null ? {} : { finishedAt: job.finishedAt.toISOString() })
+    };
+    if (Object.keys(metrics).length > 0)
+        dto.metrics = metrics;
+    if (job.errorCode !== null && job.errorMessage !== null)
+        dto.error = { code: job.errorCode, message: job.errorMessage };
+    return dto;
+}
+export async function createOwnerJob(config, database, userId, value, queueBroker = broker(config)) {
+    const result = jobCreateInputSchema.safeParse(value);
+    if (!result.success)
+        throw new AppError(ErrorCode.VALIDATION_FAILED, 'Data job tidak valid.');
+    const input = result.data;
+    if (input.operation === 'noop.copy' && config.NODE_ENV === 'production') {
+        throw new AppError(ErrorCode.UNSUPPORTED_TYPE, 'Operasi ini tidak tersedia.');
+    }
+    const fileIds = [...new Set(input.inputFileIds)];
+    if (fileIds.length > config.MAX_BATCH_FILES) {
+        throw new AppError(ErrorCode.TOO_MANY_FILES, 'Jumlah file input melebihi batas.');
+    }
+    if (fileIds.length !== input.inputFileIds.length) {
+        throw new AppError(ErrorCode.VALIDATION_FAILED, 'Daftar file input tidak boleh berisi duplikat.');
+    }
+    const files = await database.storedFile.findMany({
+        where: {
+            id: { in: fileIds }, userId, role: FileRole.ORIGINAL, deletedAt: null,
+            OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }]
+        }
+    });
+    if (files.length !== fileIds.length)
+        throw new AppError(ErrorCode.NOT_FOUND, 'Satu atau lebih file input tidak ditemukan atau tidak tersedia.');
+    const id = randomUUID();
+    const queue = resourceClassForOperation(input.operation, files.map((file) => file.mime));
+    const job = await database.job.create({
+        data: {
+            id, userId, operation: input.operation, queue, status: JobStatus.QUEUED,
+            options: input.options,
+            inputs: { create: fileIds.map((fileId, position) => ({ fileId, position })) }
+        },
+        select: JOB_SELECT
+    });
+    const queueJob = { jobId: job.id, operation: job.operation, userId: job.userId };
+    try {
+        await queueBroker.enqueue(queue, queueJob);
+    }
+    catch (error) {
+        await database.job.deleteMany({ where: { id, status: JobStatus.QUEUED } });
+        throw error;
+    }
+    return toJobDto(job);
+}
+function validateJobId(jobId) {
+    if (!UUID_SCHEMA.test(jobId))
+        throw new AppError(ErrorCode.VALIDATION_FAILED, 'ID job tidak valid.');
+}
+async function findOwnedJob(database, userId, jobId) {
+    validateJobId(jobId);
+    const job = await database.job.findFirst({ where: { id: jobId, userId }, select: JOB_SELECT });
+    if (job === null)
+        throw new AppError(ErrorCode.NOT_FOUND, 'Job tidak ditemukan.');
+    return job;
+}
+export async function getOwnerJob(database, userId, jobId) {
+    return toJobDto(await findOwnedJob(database, userId, jobId));
+}
+export async function listOwnerJobs(database, userId, params) {
+    const rawStatus = params.get('status') ?? undefined;
+    const rawOperation = params.get('operation') ?? undefined;
+    const rawLimit = params.get('limit') ?? '20';
+    const cursor = params.get('cursor') ?? undefined;
+    const limit = Number(rawLimit);
+    const statuses = Object.values(JobStatus);
+    const operations = JOB_OPERATIONS;
+    if ((rawStatus !== undefined && !statuses.includes(rawStatus)) || (rawOperation !== undefined && !operations.includes(rawOperation)) || !/^\d+$/u.test(rawLimit) || !Number.isInteger(limit) || limit < 1 || limit > 100 || (cursor !== undefined && !UUID_SCHEMA.test(cursor))) {
+        throw new AppError(ErrorCode.VALIDATION_FAILED, 'Parameter daftar job tidak valid.');
+    }
+    const rows = await database.job.findMany({
+        where: {
+            userId,
+            ...(rawStatus === undefined ? {} : { status: rawStatus }),
+            ...(rawOperation === undefined ? {} : { operation: rawOperation })
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        ...(cursor === undefined ? {} : { cursor: { id: cursor }, skip: 1 }),
+        take: limit + 1, select: JOB_SELECT
+    });
+    const hasMore = rows.length > limit;
+    const jobs = hasMore ? rows.slice(0, limit) : rows;
+    return { jobs: jobs.map(toJobDto), nextCursor: hasMore ? (jobs.at(-1)?.id ?? null) : null };
+}
+export async function deleteOwnerJob(database, storage, userId, jobId) {
+    const job = await findOwnedJob(database, userId, jobId);
+    if (job.status === JobStatus.QUEUED || job.status === JobStatus.RUNNING) {
+        throw new AppError(ErrorCode.CONFLICT, 'Job yang sedang berjalan tidak dapat dihapus.');
+    }
+    for (const file of job.outputs) {
+        await storage.delete(file.storageKey);
+        await database.storedFile.delete({ where: { id: file.id } });
+    }
+    await database.job.delete({ where: { id: job.id } });
+}
+export async function deleteOwnerJobs(database, storage, userId, jobIds) {
+    const uniqueIds = [...new Set(jobIds)];
+    if (uniqueIds.length === 0 || uniqueIds.length > 100 || uniqueIds.some((id) => !UUID_SCHEMA.test(id))) {
+        throw new AppError(ErrorCode.VALIDATION_FAILED, 'Daftar job tidak valid.');
+    }
+    const jobs = await database.job.findMany({ where: { id: { in: uniqueIds }, userId }, select: JOB_SELECT });
+    if (jobs.length !== uniqueIds.length)
+        throw new AppError(ErrorCode.NOT_FOUND, 'Satu atau lebih job tidak ditemukan.');
+    if (jobs.some((job) => job.status === JobStatus.QUEUED || job.status === JobStatus.RUNNING)) {
+        throw new AppError(ErrorCode.CONFLICT, 'Job yang sedang berjalan tidak dapat dihapus.');
+    }
+    for (const job of jobs)
+        await deleteOwnerJob(database, storage, userId, job.id);
+}
+export async function retryOwnerJob(config, database, userId, jobId, queueBroker = broker(config)) {
+    const job = await findOwnedJob(database, userId, jobId);
+    if (job.status !== JobStatus.FAILED && job.status !== JobStatus.CANCELLED) {
+        throw new AppError(ErrorCode.CONFLICT, 'Job hanya dapat diulangi setelah gagal atau dibatalkan.');
+    }
+    return createOwnerJob(config, database, userId, {
+        operation: job.operation,
+        inputFileIds: job.inputs.map((input) => input.fileId),
+        options: job.options
+    }, queueBroker);
+}
+export async function cancelOwnerJob(config, database, userId, jobId, queueBroker = broker(config)) {
+    const job = await findOwnedJob(database, userId, jobId);
+    assertJobTransition(job.status, JobStatus.CANCELLED);
+    const update = await database.job.updateMany({
+        where: { id: job.id, status: job.status },
+        data: { status: JobStatus.CANCELLED, finishedAt: new Date(), errorCode: ErrorCode.CANCELLED, errorMessage: 'Job dibatalkan.' }
+    });
+    if (update.count === 0)
+        throw new AppError(ErrorCode.CONFLICT, 'Status job berubah; silakan muat ulang.');
+    if (isQueueName(job.queue)) {
+        try {
+            await queueBroker.remove(job.queue, job.id);
+        }
+        catch (error) {
+            createLogger(config).error({ jobId: job.id, error }, 'Failed to remove cancelled job from queue');
+        }
+    }
+    return toJobDto(await findOwnedJob(database, userId, jobId));
+}

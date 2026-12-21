@@ -1,0 +1,274 @@
+{
+  "status": "completed",
+  "date": "2026-12-20",
+  "host": {
+    "ocpu": 2,
+    "ocpuSource": "nproc",
+    "platform": "linux",
+    "arch": "arm64"
+  },
+  "worker": {
+    "containerId": "93b411d6a64f261c96c2c7379ab5e09ce7945a3e49669942b889abdda2239aa6",
+    "peakMemoryBytes": 297481011,
+    "status": "measured"
+  },
+  "stressRequested": false,
+  "benchmarks": [
+    {
+      "name": "image",
+      "durationMs": 5527,
+      "stdout": "{\n  \"date\": \"2026-12-20\",\n  \"results\": [\n    {\n      \"fixture\": \"tests/fixtures/image-sample.webp\",\n      \"operation\": \"image.convert\",\n      \"inputBytes\": 66,\n      \"outputBytes\": 64,\n      \"durationMs\": 2,\n      \"peakRssBytes\": 124002304\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-sample.webp\",\n      \"operation\": \"image.resize\",\n      \"inputBytes\": 66,\n      \"outputBytes\": 7194,\n      \"durationMs\": 451,\n      \"peakRssBytes\": 146075648\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-sample.webp\",\n      \"operation\": \"image.compress\",\n      \"inputBytes\": 66,\n      \"outputBytes\": 64,\n      \"durationMs\": 1,\n      \"peakRssBytes\": 146075648\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-sample.webp\",\n      \"operation\": \"image.strip_metadata\",\n      \"inputBytes\": 66,\n      \"outputBytes\": 64,\n      \"durationMs\": 1,\n      \"peakRssBytes\": 146075648\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-sample.webp\",\n      \"operation\": \"image.to_pdf\",\n      \"inputBytes\": 66,\n      \"outputBytes\": 1193,\n      \"durationMs\": 16,\n      \"peakRssBytes\": 146206720\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-transparent.png\",\n      \"operation\": \"image.convert\",\n      \"inputBytes\": 95,\n      \"outputBytes\": 100,\n      \"durationMs\": 2,\n      \"peakRssBytes\": 147910656\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-transparent.png\",\n      \"operation\": \"image.resize\",\n      \"inputBytes\": 95,\n      \"outputBytes\": 84925,\n      \"durationMs\": 215,\n      \"peakRssBytes\": 151842816\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-transparent.png\",\n      \"operation\": \"image.compress\",\n      \"inputBytes\": 95,\n      \"outputBytes\": 100,\n      \"durationMs\": 2,\n      \"peakRssBytes\": 151973888\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-transparent.png\",\n      \"operation\": \"image.strip_metadata\",\n      \"inputBytes\": 95,\n      \"outputBytes\": 95,\n      \"durationMs\": 1,\n      \"peakRssBytes\": 152104960\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-transparent.png\",\n      \"operation\": \"image.to_pdf\",\n      \"inputBytes\": 95,\n      \"outputBytes\": 1193,\n      \"durationMs\": 7,\n      \"peakRssBytes\": 152104960\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-exif-orientation-6.jpg\",\n      \"operation\": \"image.convert\",\n      \"inputBytes\": 957,\n      \"outputBytes\": 66,\n      \"durationMs\": 5,\n      \"peakRssBytes\": 153677824\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-exif-orientation-6.jpg\",\n      \"operation\": \"image.resize\",\n      \"inputBytes\": 957,\n      \"outputBytes\": 16019,\n      \"durationMs\": 110,\n      \"peakRssBytes\": 158793728\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-exif-orientation-6.jpg\",\n      \"operation\": \"image.compress\",\n      \"inputBytes\": 957,\n      \"outputBytes\": 66,\n      \"durationMs\": 5,\n      \"peakRssBytes\": 159580160\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-exif-orientation-6.jpg\",\n      \"operation\": \"image.strip_metadata\",\n      \"inputBytes\": 957,\n      \"outputBytes\": 269,\n      \"durationMs\": 5,\n      \"peakRssBytes\": 159711232\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-exif-orientation-6.jpg\",\n      \"operation\": \"image.to_pdf\",\n      \"inputBytes\": 957,\n      \"outputBytes\": 1193,\n      \"durationMs\": 9,\n      \"peakRssBytes\": 159842304\n    },\n    {\n      \"fixture\": \"image-12mp-generated.jpg\",\n      \"operation\": \"image.convert\",\n      \"inputBytes\": 737400,\n      \"outputBytes\": 274098,\n      \"durationMs\": 1422,\n      \"peakRssBytes\": 234590208\n    },\n    {\n      \"fixture\": \"image-12mp-generated.jpg\",\n      \"operation\": \"image.resize\",\n      \"inputBytes\": 737400,\n      \"outputBytes\": 240319,\n      \"durationMs\": 147,\n      \"peakRssBytes\": 228114432\n    },\n    {\n      \"fixture\": \"image-12mp-generated.jpg\",\n      \"operation\": \"image.compress\",\n      \"inputBytes\": 737400,\n      \"outputBytes\": 243158,\n      \"durationMs\": 1312,\n      \"peakRssBytes\": 289300480\n    },\n    {\n      \"fixture\": \"image-12mp-generated.jpg\",\n      \"operation\": \"image.strip_metadata\",\n      \"inputBytes\": 737400,\n      \"outputBytes\": 641568,\n      \"durationMs\": 141,\n      \"peakRssBytes\": 315301888\n    },\n    {\n      \"fixture\": \"image-12mp-generated.jpg\",\n      \"operation\": \"image.to_pdf\",\n      \"inputBytes\": 737400,\n      \"outputBytes\": 854197,\n      \"durationMs\": 127,\n      \"peakRssBytes\": 365674496\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-heic-orientation-6.heic\",\n      \"operation\": \"image.convert\",\n      \"inputBytes\": 64356,\n      \"outputBytes\": null,\n      \"durationMs\": null,\n      \"peakRssBytes\": null,\n      \"status\": \"not measured\",\n      \"reason\": \"Native HEIC support is unavailable in this benchmark environment.\"\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-heic-orientation-6.heic\",\n      \"operation\": \"image.resize\",\n      \"inputBytes\": 64356,\n      \"outputBytes\": null,\n      \"durationMs\": null,\n      \"peakRssBytes\": null,\n      \"status\": \"not measured\",\n      \"reason\": \"Native HEIC support is unavailable in this benchmark environment.\"\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-heic-orientation-6.heic\",\n      \"operation\": \"image.compress\",\n      \"inputBytes\": 64356,\n      \"outputBytes\": null,\n      \"durationMs\": null,\n      \"peakRssBytes\": null,\n      \"status\": \"not measured\",\n      \"reason\": \"Native HEIC support is unavailable in this benchmark environment.\"\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-heic-orientation-6.heic\",\n      \"operation\": \"image.strip_metadata\",\n      \"inputBytes\": 64356,\n      \"outputBytes\": null,\n      \"durationMs\": null,\n      \"peakRssBytes\": null,\n      \"status\": \"not measured\",\n      \"reason\": \"Native HEIC support is unavailable in this benchmark environment.\"\n    },\n    {\n      \"fixture\": \"tests/fixtures/image-heic-orientation-6.heic\",\n      \"operation\": \"image.to_pdf\",\n      \"inputBytes\": 64356,\n      \"outputBytes\": null,\n      \"durationMs\": null,\n      \"peakRssBytes\": null,\n      \"status\": \"not measured\",\n      \"reason\": \"Native HEIC support is unavailable in this benchmark environment.\"\n    }\n  ]\n}\n",
+      "stderr": ".../esbuild@0.27.7/node_modules/esbuild postinstall$ node install.js\n.../esbuild@0.27.7/node_modules/esbuild postinstall: node:internal/errors:999\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   const err = new Error(message);\n.../esbuild@0.27.7/node_modules/esbuild postinstall:               ^\n.../esbuild@0.27.7/node_modules/esbuild postinstall: \n.../esbuild@0.27.7/node_modules/esbuild postinstall: Error: Command failed: /home/ubuntu/node-v26.15.1-linux-arm64/bin/node /home/ubuntu/berkasly-m0-04/node_modules/.pnpm/esbuild@0.27.7/node_modules/esbuild/bin/esbuild --version\n.../esbuild@0.27.7/node_modules/esbuild postinstall: /home/ubuntu/berkasly-m0-04/node_modules/.pnpm/esbuild@0.27.7/node_modules/esbuild/bin/esbuild:1\n.../esbuild@0.27.7/node_modules/esbuild postinstall: ELF� �@X@8@\n.../esbuild@0.27.7/node_modules/esbuild postinstall: ^\n.../esbuild@0.27.7/node_modules/esbuild postinstall: \n.../esbuild@0.27.7/node_modules/esbuild postinstall: SyntaxError: Invalid or unexpected token\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at wrapSafe (node:internal/modules/cjs/loader:1900:18)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at Module._compile (node:internal/modules/cjs/loader:1942:20)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at Object..js (node:internal/modules/cjs/loader:2108:10)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at Module.load (node:internal/modules/cjs/loader:1690:32)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at Module._load (node:internal/modules/cjs/loader:1480:12)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:173:5)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at node:internal/main/run_main_module:33:47\n.../esbuild@0.27.7/node_modules/esbuild postinstall: \n.../esbuild@0.27.7/node_modules/esbuild postinstall: Node.js v26.15.1\n.../esbuild@0.27.7/node_modules/esbuild postinstall: \n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at genericNodeError (node:internal/errors:999:15)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at wrappedFn (node:internal/errors:544:14)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at checkExecSyncError (node:child_process:1024:11)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at Object.execFileSync (node:child_process:1060:15)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at validateBinaryVersion (/home/ubuntu/berkasly-m0-04/node_modules/.pnpm/esbuild@0.27.7/node_modules/esbuild/install.js:102:28)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at /home/ubuntu/berkasly-m0-04/node_modules/.pnpm/esbuild@0.27.7/node_modules/esbuild/install.js:285:5 {\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   status: 1,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   signal: null,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   output: [\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     null,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     Buffer(0) [Uint8Array] [],\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     Buffer(735) [Uint8Array] [\n.../esbuild@0.27.7/node_modules/esbuild postinstall:        47, 104, 111, 109, 101,  47, 117,  98, 117, 110, 116, 117,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:        47,  98, 101, 114, 107,  97, 115, 108, 121,  45, 109,  48,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:        45,  48,  52,  47, 110, 111, 100, 101,  95, 109, 111, 100,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:       117, 108, 101, 115,  47,  46, 112, 110, 112, 109,  47, 101,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:       115,  98, 117, 105, 108, 100,  64,  48,  46,  50,  55,  46,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:        55,  47, 110, 111, 100, 101,  95, 109, 111, 100, 117, 108,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:       101, 115,  47, 101, 115,  98, 117, 105, 108, 100,  47,  98,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:       105, 110,  47, 101, 115,  98, 117, 105, 108, 100,  58,  49,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:        10, 127,  69,  76,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:       ... 635 more items\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     ]\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   ],\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   pid: 2187203,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   stdout: Buffer(0) [Uint8Array] [],\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   stderr: Buffer(735) [Uint8Array] [\n.../esbuild@0.27.7/node_modules/esbuild postinstall:      47, 104, 111, 109, 101,  47, 117,  98, 117, 110, 116, 117,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:      47,  98, 101, 114, 107,  97, 115, 108, 121,  45, 109,  48,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:      45,  48,  52,  47, 110, 111, 100, 101,  95, 109, 111, 100,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     117, 108, 101, 115,  47,  46, 112, 110, 112, 109,  47, 101,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     115,  98, 117, 105, 108, 100,  64,  48,  46,  50,  55,  46,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:      55,  47, 110, 111, 100, 101,  95, 109, 111, 100, 117, 108,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     101, 115,  47, 101, 115,  98, 117, 105, 108, 100,  47,  98,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     105, 110,  47, 101, 115,  98, 117, 105, 108, 100,  58,  49,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:      10, 127,  69,  76,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     ... 635 more items\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   ]\n.../esbuild@0.27.7/node_modules/esbuild postinstall: }\n.../esbuild@0.27.7/node_modules/esbuild postinstall: \n.../esbuild@0.27.7/node_modules/esbuild postinstall: Node.js v26.15.1\n.../esbuild@0.27.7/node_modules/esbuild postinstall: Failed\nError: ERR_PNPM_EXECUTOR_LIFECYCLE_SCRIPT_FAILED\n\n  × installing dependencies\n  ╰─▶ esbuild@0.27.7 postinstall: `node install.js` exited with exit status: 1\n\n[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set \"verifyDepsBeforeRun: false\" to skip this install.\n$ node tools/bench/image.mjs\n",
+      "result": {
+        "date": "2026-12-20",
+        "results": [
+          {
+            "fixture": "tests/fixtures/image-sample.webp",
+            "operation": "image.convert",
+            "inputBytes": 66,
+            "outputBytes": 64,
+            "durationMs": 2,
+            "peakRssBytes": 124002304
+          },
+          {
+            "fixture": "tests/fixtures/image-sample.webp",
+            "operation": "image.resize",
+            "inputBytes": 66,
+            "outputBytes": 7194,
+            "durationMs": 451,
+            "peakRssBytes": 146075648
+          },
+          {
+            "fixture": "tests/fixtures/image-sample.webp",
+            "operation": "image.compress",
+            "inputBytes": 66,
+            "outputBytes": 64,
+            "durationMs": 1,
+            "peakRssBytes": 146075648
+          },
+          {
+            "fixture": "tests/fixtures/image-sample.webp",
+            "operation": "image.strip_metadata",
+            "inputBytes": 66,
+            "outputBytes": 64,
+            "durationMs": 1,
+            "peakRssBytes": 146075648
+          },
+          {
+            "fixture": "tests/fixtures/image-sample.webp",
+            "operation": "image.to_pdf",
+            "inputBytes": 66,
+            "outputBytes": 1193,
+            "durationMs": 16,
+            "peakRssBytes": 146206720
+          },
+          {
+            "fixture": "tests/fixtures/image-transparent.png",
+            "operation": "image.convert",
+            "inputBytes": 95,
+            "outputBytes": 100,
+            "durationMs": 2,
+            "peakRssBytes": 147910656
+          },
+          {
+            "fixture": "tests/fixtures/image-transparent.png",
+            "operation": "image.resize",
+            "inputBytes": 95,
+            "outputBytes": 84925,
+            "durationMs": 215,
+            "peakRssBytes": 151842816
+          },
+          {
+            "fixture": "tests/fixtures/image-transparent.png",
+            "operation": "image.compress",
+            "inputBytes": 95,
+            "outputBytes": 100,
+            "durationMs": 2,
+            "peakRssBytes": 151973888
+          },
+          {
+            "fixture": "tests/fixtures/image-transparent.png",
+            "operation": "image.strip_metadata",
+            "inputBytes": 95,
+            "outputBytes": 95,
+            "durationMs": 1,
+            "peakRssBytes": 152104960
+          },
+          {
+            "fixture": "tests/fixtures/image-transparent.png",
+            "operation": "image.to_pdf",
+            "inputBytes": 95,
+            "outputBytes": 1193,
+            "durationMs": 7,
+            "peakRssBytes": 152104960
+          },
+          {
+            "fixture": "tests/fixtures/image-exif-orientation-6.jpg",
+            "operation": "image.convert",
+            "inputBytes": 957,
+            "outputBytes": 66,
+            "durationMs": 5,
+            "peakRssBytes": 153677824
+          },
+          {
+            "fixture": "tests/fixtures/image-exif-orientation-6.jpg",
+            "operation": "image.resize",
+            "inputBytes": 957,
+            "outputBytes": 16019,
+            "durationMs": 110,
+            "peakRssBytes": 158793728
+          },
+          {
+            "fixture": "tests/fixtures/image-exif-orientation-6.jpg",
+            "operation": "image.compress",
+            "inputBytes": 957,
+            "outputBytes": 66,
+            "durationMs": 5,
+            "peakRssBytes": 159580160
+          },
+          {
+            "fixture": "tests/fixtures/image-exif-orientation-6.jpg",
+            "operation": "image.strip_metadata",
+            "inputBytes": 957,
+            "outputBytes": 269,
+            "durationMs": 5,
+            "peakRssBytes": 159711232
+          },
+          {
+            "fixture": "tests/fixtures/image-exif-orientation-6.jpg",
+            "operation": "image.to_pdf",
+            "inputBytes": 957,
+            "outputBytes": 1193,
+            "durationMs": 9,
+            "peakRssBytes": 159842304
+          },
+          {
+            "fixture": "image-12mp-generated.jpg",
+            "operation": "image.convert",
+            "inputBytes": 737400,
+            "outputBytes": 274098,
+            "durationMs": 1422,
+            "peakRssBytes": 234590208
+          },
+          {
+            "fixture": "image-12mp-generated.jpg",
+            "operation": "image.resize",
+            "inputBytes": 737400,
+            "outputBytes": 240319,
+            "durationMs": 147,
+            "peakRssBytes": 228114432
+          },
+          {
+            "fixture": "image-12mp-generated.jpg",
+            "operation": "image.compress",
+            "inputBytes": 737400,
+            "outputBytes": 243158,
+            "durationMs": 1312,
+            "peakRssBytes": 289300480
+          },
+          {
+            "fixture": "image-12mp-generated.jpg",
+            "operation": "image.strip_metadata",
+            "inputBytes": 737400,
+            "outputBytes": 641568,
+            "durationMs": 141,
+            "peakRssBytes": 315301888
+          },
+          {
+            "fixture": "image-12mp-generated.jpg",
+            "operation": "image.to_pdf",
+            "inputBytes": 737400,
+            "outputBytes": 854197,
+            "durationMs": 127,
+            "peakRssBytes": 365674496
+          },
+          {
+            "fixture": "tests/fixtures/image-heic-orientation-6.heic",
+            "operation": "image.convert",
+            "inputBytes": 64356,
+            "outputBytes": null,
+            "durationMs": null,
+            "peakRssBytes": null,
+            "status": "not measured",
+            "reason": "Native HEIC support is unavailable in this benchmark environment."
+          },
+          {
+            "fixture": "tests/fixtures/image-heic-orientation-6.heic",
+            "operation": "image.resize",
+            "inputBytes": 64356,
+            "outputBytes": null,
+            "durationMs": null,
+            "peakRssBytes": null,
+            "status": "not measured",
+            "reason": "Native HEIC support is unavailable in this benchmark environment."
+          },
+          {
+            "fixture": "tests/fixtures/image-heic-orientation-6.heic",
+            "operation": "image.compress",
+            "inputBytes": 64356,
+            "outputBytes": null,
+            "durationMs": null,
+            "peakRssBytes": null,
+            "status": "not measured",
+            "reason": "Native HEIC support is unavailable in this benchmark environment."
+          },
+          {
+            "fixture": "tests/fixtures/image-heic-orientation-6.heic",
+            "operation": "image.strip_metadata",
+            "inputBytes": 64356,
+            "outputBytes": null,
+            "durationMs": null,
+            "peakRssBytes": null,
+            "status": "not measured",
+            "reason": "Native HEIC support is unavailable in this benchmark environment."
+          },
+          {
+            "fixture": "tests/fixtures/image-heic-orientation-6.heic",
+            "operation": "image.to_pdf",
+            "inputBytes": 64356,
+            "outputBytes": null,
+            "durationMs": null,
+            "peakRssBytes": null,
+            "status": "not measured",
+            "reason": "Native HEIC support is unavailable in this benchmark environment."
+          }
+        ]
+      }
+    },
+    {
+      "name": "docx",
+      "durationMs": 7381,
+      "stdout": "{\n  \"gotenbergUrl\": \"http://172.20.0.2:3000\",\n  \"results\": [\n    {\n      \"pages\": 1,\n      \"inputBytes\": 2376,\n      \"outputBytes\": 52336,\n      \"durationMs\": 327,\n      \"pageCount\": 1,\n      \"peakMemoryBytes\": 333237453\n    },\n    {\n      \"pages\": 10,\n      \"inputBytes\": 11940,\n      \"outputBytes\": 67867,\n      \"durationMs\": 317,\n      \"pageCount\": 10,\n      \"peakMemoryBytes\": 333027738\n    },\n    {\n      \"pages\": 50,\n      \"inputBytes\": 54540,\n      \"outputBytes\": 108001,\n      \"durationMs\": 413,\n      \"pageCount\": 50,\n      \"peakMemoryBytes\": 336173466\n    }\n  ]\n}\n",
+      "stderr": ".../esbuild@0.27.7/node_modules/esbuild postinstall$ node install.js\n.../esbuild@0.27.7/node_modules/esbuild postinstall: node:internal/errors:999\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   const err = new Error(message);\n.../esbuild@0.27.7/node_modules/esbuild postinstall:               ^\n.../esbuild@0.27.7/node_modules/esbuild postinstall: \n.../esbuild@0.27.7/node_modules/esbuild postinstall: Error: Command failed: /home/ubuntu/node-v26.15.1-linux-arm64/bin/node /home/ubuntu/berkasly-m0-04/node_modules/.pnpm/esbuild@0.27.7/node_modules/esbuild/bin/esbuild --version\n.../esbuild@0.27.7/node_modules/esbuild postinstall: /home/ubuntu/berkasly-m0-04/node_modules/.pnpm/esbuild@0.27.7/node_modules/esbuild/bin/esbuild:1\n.../esbuild@0.27.7/node_modules/esbuild postinstall: ELF� �@X@8@\n.../esbuild@0.27.7/node_modules/esbuild postinstall: ^\n.../esbuild@0.27.7/node_modules/esbuild postinstall: \n.../esbuild@0.27.7/node_modules/esbuild postinstall: SyntaxError: Invalid or unexpected token\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at wrapSafe (node:internal/modules/cjs/loader:1900:18)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at Module._compile (node:internal/modules/cjs/loader:1942:20)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at Object..js (node:internal/modules/cjs/loader:2108:10)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at Module.load (node:internal/modules/cjs/loader:1690:32)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at Module._load (node:internal/modules/cjs/loader:1480:12)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:173:5)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at node:internal/main/run_main_module:33:47\n.../esbuild@0.27.7/node_modules/esbuild postinstall: \n.../esbuild@0.27.7/node_modules/esbuild postinstall: Node.js v26.15.1\n.../esbuild@0.27.7/node_modules/esbuild postinstall: \n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at genericNodeError (node:internal/errors:999:15)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at wrappedFn (node:internal/errors:544:14)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at checkExecSyncError (node:child_process:1024:11)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at Object.execFileSync (node:child_process:1060:15)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at validateBinaryVersion (/home/ubuntu/berkasly-m0-04/node_modules/.pnpm/esbuild@0.27.7/node_modules/esbuild/install.js:102:28)\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     at /home/ubuntu/berkasly-m0-04/node_modules/.pnpm/esbuild@0.27.7/node_modules/esbuild/install.js:285:5 {\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   status: 1,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   signal: null,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   output: [\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     null,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     Buffer(0) [Uint8Array] [],\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     Buffer(735) [Uint8Array] [\n.../esbuild@0.27.7/node_modules/esbuild postinstall:        47, 104, 111, 109, 101,  47, 117,  98, 117, 110, 116, 117,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:        47,  98, 101, 114, 107,  97, 115, 108, 121,  45, 109,  48,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:        45,  48,  52,  47, 110, 111, 100, 101,  95, 109, 111, 100,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:       117, 108, 101, 115,  47,  46, 112, 110, 112, 109,  47, 101,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:       115,  98, 117, 105, 108, 100,  64,  48,  46,  50,  55,  46,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:        55,  47, 110, 111, 100, 101,  95, 109, 111, 100, 117, 108,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:       101, 115,  47, 101, 115,  98, 117, 105, 108, 100,  47,  98,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:       105, 110,  47, 101, 115,  98, 117, 105, 108, 100,  58,  49,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:        10, 127,  69,  76,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:       ... 635 more items\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     ]\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   ],\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   pid: 2187605,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   stdout: Buffer(0) [Uint8Array] [],\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   stderr: Buffer(735) [Uint8Array] [\n.../esbuild@0.27.7/node_modules/esbuild postinstall:      47, 104, 111, 109, 101,  47, 117,  98, 117, 110, 116, 117,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:      47,  98, 101, 114, 107,  97, 115, 108, 121,  45, 109,  48,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:      45,  48,  52,  47, 110, 111, 100, 101,  95, 109, 111, 100,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     117, 108, 101, 115,  47,  46, 112, 110, 112, 109,  47, 101,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     115,  98, 117, 105, 108, 100,  64,  48,  46,  50,  55,  46,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:      55,  47, 110, 111, 100, 101,  95, 109, 111, 100, 117, 108,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     101, 115,  47, 101, 115,  98, 117, 105, 108, 100,  47,  98,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     105, 110,  47, 101, 115,  98, 117, 105, 108, 100,  58,  49,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:      10, 127,  69,  76,\n.../esbuild@0.27.7/node_modules/esbuild postinstall:     ... 635 more items\n.../esbuild@0.27.7/node_modules/esbuild postinstall:   ]\n.../esbuild@0.27.7/node_modules/esbuild postinstall: }\n.../esbuild@0.27.7/node_modules/esbuild postinstall: \n.../esbuild@0.27.7/node_modules/esbuild postinstall: Node.js v26.15.1\n.../esbuild@0.27.7/node_modules/esbuild postinstall: Failed\nError: ERR_PNPM_EXECUTOR_LIFECYCLE_SCRIPT_FAILED\n\n  × installing dependencies\n  ╰─▶ esbuild@0.27.7 postinstall: `node install.js` exited with exit status: 1\n\n[WARN] The install that runs before scripts failed, so your node_modules may be out of sync with your lockfile. Set \"verifyDepsBeforeRun: false\" to skip this install.\n$ node tools/bench/docx.mjs\n",
+      "result": {
+        "gotenbergUrl": "http://172.20.0.2:3000",
+        "results": [
+          {
+            "pages": 1,
+            "inputBytes": 2376,
+            "outputBytes": 52336,
+            "durationMs": 327,
+            "pageCount": 1,
+            "peakMemoryBytes": 333237453
+          },
+          {
+            "pages": 10,
+            "inputBytes": 11940,
+            "outputBytes": 67867,
+            "durationMs": 317,
+            "pageCount": 10,
+            "peakMemoryBytes": 333027738
+          },
+          {
+            "pages": 50,
+            "inputBytes": 54540,
+            "outputBytes": 108001,
+            "durationMs": 413,
+            "pageCount": 50,
+            "peakMemoryBytes": 336173466
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,1 +1,66 @@
+import { z } from 'zod';
+import { AppError, ErrorCode } from './errors.js';
+const POSITIVE_INTEGER = z.coerce.number().int().positive();
+const POSITIVE_NUMBER = z.coerce.number().positive();
+export const configSchema = z.object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info'),
+    APP_DOMAIN: z.string().trim().min(1),
+    POSTGRES_USER: z.string().trim().min(1),
+    POSTGRES_PASSWORD: z.string().min(1),
+    POSTGRES_DB: z.string().trim().min(1),
+    DATABASE_URL: z.url().refine((value) => value.startsWith('postgres://') || value.startsWith('postgresql://'), 'DATABASE_URL harus memakai skema postgres:// atau postgresql://'),
+    REDIS_URL: z.url().refine((value) => value.startsWith('redis://') || value.startsWith('rediss://'), 'REDIS_URL harus memakai skema redis:// atau rediss://'),
+    GOTENBERG_URL: z.url().refine((value) => value.startsWith('http://') || value.startsWith('https://'), 'GOTENBERG_URL harus memakai skema http:// atau https://'),
+    HEIF_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+    DATA_DIR: z.string().trim().min(1),
+    WORK_DIR: z.string().trim().min(1),
+    MIN_FREE_DISK_MB: POSITIVE_INTEGER,
+    OWNER_EMAIL: z.email(),
+    OWNER_PASSWORD_HASH: z.string().regex(/^\$argon2id\$v=19\$m=\d+,t=\d+,p=\d+\$[^$]+\$[^$]+$/, 'OWNER_PASSWORD_HASH harus berupa hash argon2id valid'),
+    SESSION_SECRET: z.string().min(32, 'SESSION_SECRET minimal 32 karakter'),
+    SESSION_TTL_DAYS: POSITIVE_INTEGER,
+    MAX_UPLOAD_MB: POSITIVE_INTEGER,
+    MAX_BATCH_FILES: POSITIVE_INTEGER,
+    MAX_PDF_PAGES: POSITIVE_INTEGER,
+    MAX_IMAGE_MEGAPIXELS: POSITIVE_NUMBER,
+    ZIP_MAX_ENTRIES: POSITIVE_INTEGER,
+    ZIP_MAX_RATIO: POSITIVE_NUMBER,
+    ZIP_MAX_TOTAL_MB: POSITIVE_INTEGER,
+    UPLOAD_TTL_HOURS: POSITIVE_INTEGER,
+    OUTPUT_TTL_HOURS: POSITIVE_INTEGER,
+    FAILED_ARTIFACT_TTL_HOURS: POSITIVE_INTEGER,
+    CLEANUP_INTERVAL_MINUTES: POSITIVE_INTEGER,
+    HEAVY_SLOTS: POSITIVE_INTEGER,
+    LIGHT_CONCURRENCY: POSITIVE_INTEGER,
+    SHARP_CONCURRENCY: POSITIVE_INTEGER.default(2),
+    SHARP_CACHE_MEMORY_MB: POSITIVE_INTEGER.default(100),
+    TIMEOUT_DOC_TO_PDF_S: POSITIVE_INTEGER,
+    TIMEOUT_PDF_COMPRESS_S: POSITIVE_INTEGER,
+    TIMEOUT_IMAGE_S: POSITIVE_INTEGER,
     TIMEOUT_PDF_TO_IMAGES_S: POSITIVE_INTEGER.default(120),
+    TIMEOUT_TARGET_SIZE_S: POSITIVE_INTEGER
+});
+function normalizeOwnerPasswordHash(value) {
+    if (value === undefined || value.length < 2) {
+        return value;
+    }
+    const first = value[0];
+    const last = value.at(-1);
+    return (first === last && (first === "'" || first === '"')) ? value.slice(1, -1) : value;
+}
+function issueFields(error) {
+    const fields = error.issues.map((issue) => issue.path.join('.') || 'environment');
+    return [...new Set(fields)];
+}
+export function loadConfig(environment = process.env) {
+    const result = configSchema.safeParse({
+        ...environment,
+        OWNER_PASSWORD_HASH: normalizeOwnerPasswordHash(environment.OWNER_PASSWORD_HASH)
+    });
+    if (!result.success) {
+        const fields = issueFields(result.error);
+        throw new AppError(ErrorCode.VALIDATION_FAILED, `Konfigurasi environment tidak valid: ${fields.join(', ')}`, { cause: result.error, details: { fields } });
+    }
+    return result.data;
+}
