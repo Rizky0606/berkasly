@@ -33,6 +33,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ id:
           closed = true;
           clearTimeout(pollTimer);
           clearInterval(heartbeatTimer);
+          request.signal.removeEventListener('abort', close);
           try { controller.close(); } catch { /* already closed by the runtime */ }
         };
 
