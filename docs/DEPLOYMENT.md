@@ -20,17 +20,43 @@ docker --version && docker compose version
 
 ## 2. Akses & jaringan
 
-Pilih satu (catat di `DECISIONS.md`):
+Produksi memakai **Tailscale-only** (ADR-0047). `APP_DOMAIN` adalah hostname MagicDNS/Tailscale dan `CADDY_BIND_IP` harus berisi alamat IPv4 dari `tailscale ip -4`. Compose mengikat Caddy langsung ke alamat tersebut, sehingga tidak ada listener Caddy pada IP publik.
 
-| Opsi | Cara | Catatan |
-|---|---|---|
-| **Tailscale (disarankan)** | Pasang Tailscale di VPS dan perangkat; Caddy mendengarkan hanya di antarmuka tailnet atau firewall hanya mengizinkan `tailscale0` | Tidak ada port publik; paling aman untuk pemakaian pribadi |
-| Cloudflare Access | Domain di Cloudflare + kebijakan Access (email owner) di depan aplikasi | Port 443 publik tetapi hanya lalu lintas yang lolos Access |
-| IP allowlist | Caddy `remote_ip` allowlist | Kurang praktis bila IP berubah |
+Pasang dan autentikasi Tailscale pada VPS serta perangkat owner, lalu isi `.env`:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y tailscale ipcalc
+sudo tailscale up
+CADDY_BIND_IP="$(tailscale ip -4)"
+# salin nilai tersebut ke .env; APP_DOMAIN memakai hostname Tailscale VPS
+# Caddy memakai sertifikat internal; pasang root CA Caddy di perangkat owner.
+```
+
+Sebelum menyalakan stack, preflight ini wajib memastikan binding Compose benar-benar sama dengan IPv4 `tailscale0`:
+
+```bash
+bash infra/scripts/check-network.sh .env docker-compose.yml
+```
 
 Firewall dua lapis:
-1. **Oracle VCN Security List/NSG:** buka hanya 22 (idealnya dibatasi IP/Tailscale), dan 80/443 bila memakai domain publik.
-2. **`ufw`:** default deny incoming; izinkan sesuai kebutuhan. Catatan: Docker mem-publish port melewati `ufw`; karena itu hanya Caddy yang boleh memakai `ports:` di Compose (S-08).
+1. **Oracle VCN Security List/NSG:** jangan buka 80/443 publik. Izinkan 22 hanya dari CIDR admin sementara atau jaringan admin; akses aplikasi berjalan melalui Tailscale.
+2. **`ufw`:** setelah mengonfirmasi CIDR asal SSH aktif dan jalur pemulihan, jalankan `sudo bash infra/scripts/configure-firewall.sh <ADMIN_SSH_CIDR>`. Skrip menetapkan default deny incoming, mengizinkan SSH hanya dari CIDR yang diberikan, dan mengizinkan 80/443 hanya melalui `tailscale0`. Docker tetap hanya mem-publish Caddy; binding alamat Tailscale mencegah port publik.
+
+Sebelum menjalankan skrip, pastikan `<ADMIN_SSH_CIDR>` mencakup alamat asal sesi SSH aktif. Skrip sengaja menolak argumen kosong agar operator tidak mengunci akses secara tidak sengaja. Pada Oracle Console, hapus ingress 80/443 dari Security List/NSG; aturan Oracle tidak dapat dikelola dari repository.
+
+Verifikasi setelah deploy:
+
+```bash
+ip -4 addr show tailscale0
+ss -lntp
+sudo ufw status verbose
+docker compose -f docker-compose.yml config
+export APP_DOMAIN="$(sed -n 's/^APP_DOMAIN=\([^[:space:]#]*\).*$/\1/p' .env | head -n 1)"
+curl -fsS "https://${APP_DOMAIN}/api/health"
+```
+
+`ss` harus menunjukkan Caddy hanya pada `${CADDY_BIND_IP}:80` dan `${CADDY_BIND_IP}:443`; tidak boleh ada `0.0.0.0:80`, `0.0.0.0:443`, PostgreSQL, Redis, atau Gotenberg.
 
 ## 3. Instalasi pertama
 
@@ -39,13 +65,14 @@ git clone <repo> berkasly && cd berkasly
 cp .env.example .env
 # isi: APP_DOMAIN, POSTGRES_PASSWORD, SESSION_SECRET (openssl rand -hex 32),
 #      OWNER_EMAIL, OWNER_PASSWORD_HASH (argon2id; bungkus nilai dengan tanda kutip tunggal)
+bash infra/scripts/check-network.sh .env docker-compose.yml
 docker compose -f docker-compose.yml build
 docker compose -f docker-compose.yml up -d
 docker compose -f docker-compose.yml run --rm web pnpm db:deploy
 docker compose -f docker-compose.yml ps        # semua harus healthy
 ```
 
-Produksi **tidak** memakai `docker-compose.override.yml` (itu hanya untuk dev lokal); selalu sertakan `-f docker-compose.yml`. Pada verifikasi M1-09 di VPS, overlay sementara dipakai hanya untuk build image font dan expose loopback benchmark; konfigurasi Caddy server tetap `8080:80` dan `8443:443`.
+Produksi **tidak** memakai `docker-compose.override.yml` (itu hanya untuk dev lokal); selalu sertakan `-f docker-compose.yml`. Pada verifikasi M1-09 di VPS, overlay sementara dipakai hanya untuk build image font dan expose loopback benchmark; konfigurasi tersebut bukan konfigurasi produksi. Deployment M4-01 aktif di `/home/ubuntu/berkasly-m4-01` memakai `CADDY_BIND_IP=100.103.3.116` dan memetakan Caddy langsung ke `100.103.3.116:80/443`.
 
 Membuat hash password owner (contoh, di mesin dev):
 ```bash
@@ -153,7 +180,7 @@ Ikuti `SECURITY.md` §7.
 - Gotenberg 8.25.0 diverifikasi dengan `docker run --rm --entrypoint gotenberg gotenberg/gotenberg:8.25.0 --help`; flag `--api-timeout`, `--libreoffice-restart-after`, dan `--chromium-disable-javascript` tersedia.
 - Healthcheck Compose web meminta `GET /api/health` sebagai pemeriksaan proses ringan. Endpoint `GET /api/health/deep` memeriksa PostgreSQL, Redis/BullMQ, Gotenberg, dan ruang disk; endpoint deep tetap membutuhkan sesi autentikasi dan tidak dipakai pada healthcheck publik.
 - Healthcheck Gotenberg meminta `GET /health` via `curl`, yang tersedia pada image resmi 8.25.0.
-- Pada VPS verifikasi, port 80/443 sudah dipakai service nginx host sehingga Compose diuji dengan mapping sementara `8080:80` dan `8443:443`; file produksi tetap memetakan Caddy ke 80/443.
+- Verifikasi historis sebelum M4 menemukan port 80/443 dipakai Nginx host dan Compose diuji dengan mapping sementara `8080:80`/`8443:443`. Pada deployment M4-01, Nginx sudah disabled dan Caddy aktif pada `100.103.3.116:80/443`; mapping 8080/8443 tidak lagi dipakai.
 - Smoke test VPS (2026-12-19): keenam service Compose berstatus `healthy`, request `curl http://127.0.0.1:8080/` berhasil melalui Caddy ke web, dan `ss -tlnp` tidak menunjukkan PostgreSQL, Redis, atau Gotenberg dipublish oleh Compose.
 
 ### 10.1 Font kustom

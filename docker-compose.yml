@@ -11,9 +11,11 @@ services:
   caddy:
     image: caddy:2.10.2-alpine
     restart: unless-stopped
+    # Caddy is bound to the VPS Tailscale IPv4 address, not the public interface.
+    # CADDY_BIND_IP is required in the production .env (see docs/DEPLOYMENT.md).
     ports:
-      - "80:80"
-      - "443:443"
+      - "${CADDY_BIND_IP:?CADDY_BIND_IP must be the VPS Tailscale IPv4}:80:80"
+      - "${CADDY_BIND_IP:?CADDY_BIND_IP must be the VPS Tailscale IPv4}:443:443"
     environment:
       APP_DOMAIN: ${APP_DOMAIN}
     user: "1000:1000"

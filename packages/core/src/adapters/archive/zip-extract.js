@@ -156,7 +156,7 @@ export const archiveZipExtractAdapter = {
             for (const entry of entries) {
                 if (context.signal.aborted)
                     throw cancelled();
-                if ((entry.flags & 1) !== 0 || ![0, 8].includes(entry.method) || (entry.externalAttributes & 0x10) !== 0 || (entry.externalAttributes & 0xf0000000) === 0xa0000000)
+                if ((entry.flags & 1) !== 0 || ![0, 8].includes(entry.method) || (entry.externalAttributes & 0x10) !== 0 || (entry.externalAttributes >>> 28) === 0xa)
                     throw fail(ErrorCode.CORRUPT_FILE, 'ZIP memiliki entri yang tidak didukung.');
                 const name = uniqueName(safeName(entry.name), used);
                 const ratio = entry.compressedSize === 0 ? (entry.uncompressedSize > 0 ? Infinity : 1) : entry.uncompressedSize / entry.compressedSize;
