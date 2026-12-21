@@ -83,8 +83,8 @@ jobs:
       - name: Seed owner
         run: |
           ready=false
-          for i in $(seq 1 30); do
-            if docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml exec -T postgres pg_isready -U berkasly -d berkasly_test >/dev/null 2>&1; then
+          for i in $(seq 1 60); do
+            if node --input-type=module -e 'import net from "node:net"; const s=net.connect(5433,"127.0.0.1"); s.setTimeout(1000); s.once("connect",()=>{s.end();process.exit(0)}); s.once("error",()=>process.exit(1)); s.once("timeout",()=>process.exit(1));' >/dev/null 2>&1; then
               ready=true
               break
             fi
