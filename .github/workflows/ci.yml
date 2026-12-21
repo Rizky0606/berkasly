@@ -82,10 +82,18 @@ jobs:
           docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
       - name: Seed owner
         run: |
+          ready=false
           for i in $(seq 1 30); do
-            if pg_isready -h 127.0.0.1 -p 5433 -U berkasly -d berkasly_test >/dev/null 2>&1; then break; fi
+            if docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml exec -T postgres pg_isready -U berkasly -d berkasly_test >/dev/null 2>&1; then
+              ready=true
+              break
+            fi
             sleep 1
           done
+          if [ "$ready" != true ]; then
+            docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml ps
+            exit 1
+          fi
           node e2e/seed.mjs
       - name: Wait for web health
         run: |
