@@ -87,8 +87,8 @@ jobs:
             psql -v ON_ERROR_STOP=1 -v email="$E2E_OWNER_EMAIL" -v password_hash="$password_hash" \
             -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
             <<'SQL'
-          INSERT INTO "User" ("id", "email", "passwordHash", "createdAt", "updatedAt")
-          VALUES (gen_random_uuid(), :'email', :'password_hash', now(), now())
+          INSERT INTO "User" ("id", "email", "passwordHash", "createdAt")
+          VALUES (gen_random_uuid(), :'email', :'password_hash', now())
           ON CONFLICT ("email") DO UPDATE SET "passwordHash" = EXCLUDED."passwordHash";
           SQL
       - name: Start worker
