@@ -11,6 +11,7 @@ export default function LoginPage() {
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -22,7 +23,7 @@ export default function LoginPage() {
       const response = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
+        body: JSON.stringify({ email, password, ...(totpCode.trim() === '' ? {} : { totpCode: totpCode.trim() }) })
       });
       if (!response.ok) {
         const payload: unknown = await response.json().catch(() => null);
@@ -68,6 +69,16 @@ export default function LoginPage() {
           required
           value={password}
           onChange={(event) => setPassword(event.currentTarget.value)}
+        />
+        <label htmlFor="totp">{authMessages.totp}</label>
+        <input
+          id="totp"
+          name="totp"
+          type="text"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          value={totpCode}
+          onChange={(event) => setTotpCode(event.currentTarget.value)}
         />
         {error !== null && <p role="alert">{error}</p>}
         <button type="submit" disabled={submitting}>

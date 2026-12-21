@@ -109,6 +109,7 @@ export default function AppShell({ children }: Readonly<{ children: ReactNode }>
           <p className="nav-heading">{shellMessages.workspace}</p>
           <NavLink href="/" current={pathname === '/'} onNavigate={onNavigate}>{shellMessages.nav.home}</NavLink>
           <NavLink href="/history" current={pathname.startsWith('/history')} onNavigate={onNavigate}>{shellMessages.nav.history}</NavLink>
+          <NavLink href="/settings" current={pathname.startsWith('/settings')} onNavigate={onNavigate}>{shellMessages.nav.settings}</NavLink>
           <p className="nav-heading nav-heading-spaced">{shellMessages.categoriesTitle}</p>
           <NavLink href="/#kategori-dokumen" current={false} onNavigate={onNavigate}>{shellMessages.categories.documents}</NavLink>
           <NavLink href="/#kategori-gambar" current={false} onNavigate={onNavigate}>{shellMessages.categories.images}</NavLink>

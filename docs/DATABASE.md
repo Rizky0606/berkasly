@@ -29,13 +29,18 @@ enum JobStatus {
 }
 
 model User {
-  id           String    @id @default(uuid()) @db.Uuid
-  email        String    @unique
-  passwordHash String
-  createdAt    DateTime  @default(now()) @db.Timestamptz
-  sessions     Session[]
-  files        StoredFile[]
-  jobs         Job[]
+  id                   String    @id @default(uuid()) @db.Uuid
+  email                String    @unique
+  passwordHash         String
+  retentionUploadHours Int?      // M4-07: null = pakai env UPLOAD_TTL_HOURS; 1-168
+  retentionOutputHours Int?      // null = pakai env OUTPUT_TTL_HOURS; 1-168
+  totpSecret           String?   // M4-07: base32 (TOTP off bila null)
+  totpEnabled          Boolean   @default(false)
+  totpRecoveryHashes   Json?     // 8 kode cadangan sebagai HMAC-SHA-256
+  createdAt            DateTime  @default(now()) @db.Timestamptz
+  sessions             Session[]
+  files                StoredFile[]
+  jobs                 Job[]
 }
 
 model Session {

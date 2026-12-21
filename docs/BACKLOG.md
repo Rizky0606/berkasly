@@ -320,13 +320,13 @@ Cara membaca:
 - [x] Berjalan di CI terhadap stack Compose profile `test`. (job `e2e` di `ci.yml`, overlay `docker-compose.e2e.yml`, DB `berkasly_test`, seed `e2e/seed.mjs`; ADR-0051 — bukti run CI menyusul pada PR ini)
 
 ### M4-06 SSE progress (S, opsional)
-- [ ] `GET /api/jobs/:id/events` (SSE) menggantikan polling; fallback polling bila gagal.
-- [ ] Koneksi dibersihkan saat job selesai/tab ditutup; tidak membocorkan listener.
+- [x] `GET /api/jobs/:id/events` (SSE) menggantikan polling; fallback polling bila gagal. (`JobWorkspace` memakai `EventSource` dulu; `onerror`/gagal → polling existing)
+- [x] Koneksi dibersihkan saat job selesai/tab ditutup; tidak membocorkan listener. (`end` saat terminal, `request.signal` abort, timer dibersihkan; ADR-0052)
 
 ### M4-07 Halaman Settings (M)
-- [ ] Atur retensi default (dalam batas), lihat sesi aktif, logout semua sesi, ganti password.
-- [ ] TOTP 2FA opsional (QR + kode cadangan); login mewajibkan kode bila aktif.
-- [ ] Perubahan tercatat di `AuditEvent`.
+- [x] Atur retensi default (dalam batas), lihat sesi aktif, logout semua sesi, ganti password. (`/settings` + `GET/PATCH /api/settings`, `GET/DELETE /api/auth/sessions`, `PUT /api/auth/password`; retensi 1–168 jam, `null` = bawaan server)
+- [x] TOTP 2FA opsional (QR + kode cadangan); login mewajibkan kode bila aktif. (RFC 6238 native `node:crypto`, QR via `qrcode`, 8 kode cadangan HMAC sekali pakai; ADR-0053)
+- [x] Perubahan tercatat di `AuditEvent`. (`settings_retention_changed`, `sessions_revoked`, `password_changed`, `totp_*`, `login_failed` meta `totp_required`)
 
 ### M4-08 Keputusan ClamAV (S)
 - [ ] ADR: jalankan daemon, `clamscan` on-demand, atau tidak sama sekali — dengan ukuran RAM terukur.
