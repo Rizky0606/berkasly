@@ -76,25 +76,19 @@ jobs:
               .env.example > .env
       - name: Start Compose profile test
         run: |
-          docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis gotenberg web worker
+          docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis gotenberg web
       - name: Migrate test database
         run: |
           docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
       - name: Seed owner
         run: |
-          ready=false
-          for i in $(seq 1 60); do
-            if node --input-type=module -e 'import net from "node:net"; const s=net.connect(5433,"127.0.0.1"); s.setTimeout(1000); s.once("connect",()=>{s.end();process.exit(0)}); s.once("error",()=>process.exit(1)); s.once("timeout",()=>process.exit(1));' >/dev/null 2>&1; then
-              ready=true
-              break
-            fi
-            sleep 1
-          done
-          if [ "$ready" != true ]; then
-            docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml ps
-            exit 1
-          fi
-          node e2e/seed.mjs
+          password_hash=$(node --input-type=module -e 'import { hash } from "@node-rs/argon2"; console.log(await hash(process.env.E2E_OWNER_PASSWORD, { algorithm: 2, memoryCost: 65536, timeCost: 3, parallelism: 4 }))')
+          docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml exec -T postgres \
+            psql -v ON_ERROR_STOP=1 -v email="$E2E_OWNER_EMAIL" -v password_hash="$password_hash" \
+            -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+            -c 'INSERT INTO "User" ("id", "email", "passwordHash", "createdAt", "updatedAt") VALUES (gen_random_uuid(), :'"'"'email'"'"', :'"'"'password_hash'"'"', now(), now()) ON CONFLICT ("email") DO UPDATE SET "passwordHash" = EXCLUDED."passwordHash";'
+      - name: Start worker
+        run: docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml up -d worker
       - name: Wait for web health
         run: |
           for i in $(seq 1 60); do
