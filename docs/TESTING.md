@@ -76,8 +76,8 @@ Menjalankan lokal (butuh Docker; stack meniru produksi):
 
 ```bash
 # .env dari .env.example, lalu:
-docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis gotenberg web worker
-docker compose -f docker-compose.yml -f docker-compose.e2e.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
+docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis gotenberg web worker
+docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
 E2E_DATABASE_URL=postgresql://berkasly:<password>@127.0.0.1:5433/berkasly_test node e2e/seed.mjs
 pnpm test:e2e   # E2E_BASE_URL default http://127.0.0.1:3100
 ```

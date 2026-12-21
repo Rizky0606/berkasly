@@ -73,10 +73,10 @@ jobs:
               .env.example > .env
       - name: Start Compose profile test
         run: |
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis gotenberg web worker
+          docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis gotenberg web worker
       - name: Migrate test database
         run: |
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
+          docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
       - name: Seed owner
         run: |
           for i in $(seq 1 30); do
@@ -90,7 +90,7 @@ jobs:
             if curl -fsS http://127.0.0.1:3100/api/health >/dev/null 2>&1; then echo healthy; exit 0; fi
             sleep 2
           done
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml ps
+          docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml ps
           exit 1
       - name: Install Playwright browser
         run: |
@@ -110,4 +110,4 @@ jobs:
       - name: Stop Compose
         if: always()
         run: |
-          docker compose -f docker-compose.yml -f docker-compose.e2e.yml down -v || true
+          docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml down -v || true
