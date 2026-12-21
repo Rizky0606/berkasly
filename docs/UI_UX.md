@@ -21,7 +21,7 @@ Kategori navigasi: **Dokumen**, **Gambar**, **PDF**, **Kompres**, (M6: **AI**).
 |---|---|---|
 | Dokumen | `word-to-pdf`, `excel-to-pdf`, `powerpoint-to-pdf`, `text-to-pdf` | `doc.to_pdf` |
 | Gambar | `convert-image`, `resize-image`, `compress-image`, `heic-to-jpg`, `remove-metadata`, `image-to-pdf` | `image.*` |
-| PDF | `merge-pdf`, `split-pdf`, `rotate-pdf`, `extract-pages`, `reorder-pages`, `pdf-to-images` | `pdf.*` |
+| PDF | `merge-pdf`, `split-pdf`, `extract-pdf-pages`, `rotate-pdf`, `reorder-pages`, `pdf-to-images` | `pdf.*` |
 | Kompres | `compress-pdf`, `compress-to-size`, `zip-files`, `unzip` | `pdf.compress`, `compress.target_size`, `archive.*` |
 
 Satu slug dapat memakai operasi yang sama dengan preset opsi berbeda (mis. `heic-to-jpg` = `image.convert` dengan input HEIC dan output JPEG).

@@ -19,7 +19,13 @@
     "db:studio": "pnpm --filter @berkasly/db prisma studio",
     "db:seed": "pnpm --filter @berkasly/db seed",
     "cleanup:run": "pnpm --filter worker cleanup:run",
-    "corpus:check": "tsx tools/corpus-check.ts"
+    "corpus:check": "tsx tools/corpus-check.ts",
+    "bench:docx": "node tools/bench/docx.mjs",
+    "bench:image": "node tools/bench/image.mjs",
+    "bench:orchestrate": "node tools/bench/orchestrate.mjs",
+    "bench:stress": "node tools/bench/stress.mjs",
+    "bench:generate-docx": "node tools/bench/generate-docx.mjs",
+    "bench:verify-fonts": "node tools/bench/verify-fonts.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

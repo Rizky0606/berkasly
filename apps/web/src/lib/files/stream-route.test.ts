@@ -1,0 +1,100 @@
+import { Readable } from 'node:stream';
+
+import { describe, expect, it, vi } from 'vitest';
+import { NextRequest } from 'next/server';
+
+const requireSession = vi.fn(async () => ({ user: { id: 'owner' }, token: 'session' }));
+const getOwnedFileForStream = vi.fn(async () => ({
+  id: '33333333-3333-4333-8333-333333333333',
+  originalName: 'hasil é.pdf',
+  storageKey: 'outputs/result.pdf',
+  mime: 'application/pdf',
+  sizeBytes: 6
+}));
+const getStream = vi.fn(async () => Readable.from([Buffer.from('abcdef')]));
+const errorResponse = vi.fn((error: unknown) => new Response(JSON.stringify({ error }), { status: 500 }));
+
+vi.mock('../auth/request.js', () => ({ requireSession }));
+vi.mock('../http.js', () => ({ errorResponse }));
+vi.mock('../server.js', () => ({ getServerRuntime: vi.fn(() => ({ config: { DATA_DIR: '/tmp' }, database: {} })) }));
+vi.mock('./service.js', () => ({
+  createStorageDriver: vi.fn(() => ({ getStream })) ,
+  getOwnedFileForStream
+}));
+
+describe('streamOwnedFile', () => {
+  it('streams a full attachment with safe headers', async () => {
+    const { streamOwnedFile } = await import('./stream-route.js');
+    const response = await streamOwnedFile(
+      new NextRequest('https://berkasly.example.test/api/files/file/download'),
+      '33333333-3333-4333-8333-333333333333',
+      'attachment'
+    );
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get('Content-Disposition')).toContain('attachment;');
+    expect(response.headers.get('Content-Disposition')).toContain("filename*=UTF-8''hasil%20%C3%A9.pdf");
+    expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    expect(response.headers.get('Content-Security-Policy')).toBeNull();
+    await expect(response.text()).resolves.toBe('abcdef');
+  });
+
+  it('streams a valid range as 206', async () => {
+    const { streamOwnedFile } = await import('./stream-route.js');
+    const response = await streamOwnedFile(
+      new NextRequest('https://berkasly.example.test/api/files/file/preview', { headers: { Range: 'bytes=1-3' } }),
+      '33333333-3333-4333-8333-333333333333',
+      'inline'
+    );
+
+    expect(response.status).toBe(206);
+    expect(response.headers.get('Content-Range')).toBe('bytes 1-3/6');
+    expect(response.headers.get('Content-Length')).toBe('3');
+    expect(response.headers.get('Content-Security-Policy')).toBe("default-src 'none'; sandbox");
+    expect(getStream).toHaveBeenLastCalledWith('outputs/result.pdf', { start: 1, end: 3 });
+  });
+
+  it('returns 416 without opening storage for an unsatisfiable range', async () => {
+    const { streamOwnedFile } = await import('./stream-route.js');
+    const response = await streamOwnedFile(
+      new NextRequest('https://berkasly.example.test/api/files/file/preview', { headers: { Range: 'bytes=99-' } }),
+      '33333333-3333-4333-8333-333333333333',
+      'inline'
+    );
+
+    expect(response.status).toBe(416);
+    expect(response.headers.get('Content-Range')).toBe('bytes */6');
+    expect(getStream).not.toHaveBeenCalledWith('outputs/result.pdf', { start: 99, end: 5 });
+  });
+
+  it('rejects SVG preview before opening storage', async () => {
+    getOwnedFileForStream.mockResolvedValueOnce({
+      id: '33333333-3333-4333-8333-333333333333',
+      originalName: 'image.svg',
+      storageKey: 'outputs/image.svg',
+      mime: 'image/svg+xml',
+      sizeBytes: 10
+    });
+    const { streamOwnedFile } = await import('./stream-route.js');
+    const response = await streamOwnedFile(
+      new NextRequest('https://berkasly.example.test/api/files/file/preview'),
+      '33333333-3333-4333-8333-333333333333',
+      'inline'
+    );
+
+    expect(response.status).toBe(500);
+    expect(getStream).not.toHaveBeenCalledWith('outputs/image.svg');
+  });
+
+  it('maps unauthorized, foreign, expired, and deleted files through the error response', async () => {
+    getOwnedFileForStream.mockRejectedValueOnce(new Error('not found'));
+    const { streamOwnedFile } = await import('./stream-route.js');
+    const response = await streamOwnedFile(
+      new NextRequest('https://berkasly.example.test/api/files/file/download'),
+      '33333333-3333-4333-8333-333333333333',
+      'attachment'
+    );
+    expect(response.status).toBe(500);
+    expect(errorResponse).toHaveBeenCalled();
+  });
+});

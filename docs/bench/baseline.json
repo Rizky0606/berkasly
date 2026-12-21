@@ -1,0 +1,216 @@
+{
+  "date": "2026-12-20",
+  "benchmark": "image",
+  "results": [
+    {
+      "fixture": "tests/fixtures/image-sample.webp",
+      "operation": "image.convert",
+      "inputBytes": 66,
+      "outputBytes": 64,
+      "durationMs": 3,
+      "peakRssBytes": 115720192
+    },
+    {
+      "fixture": "tests/fixtures/image-sample.webp",
+      "operation": "image.resize",
+      "inputBytes": 66,
+      "outputBytes": 7194,
+      "durationMs": 157,
+      "peakRssBytes": 140767232
+    },
+    {
+      "fixture": "tests/fixtures/image-sample.webp",
+      "operation": "image.compress",
+      "inputBytes": 66,
+      "outputBytes": 64,
+      "durationMs": 2,
+      "peakRssBytes": 117112832
+    },
+    {
+      "fixture": "tests/fixtures/image-sample.webp",
+      "operation": "image.strip_metadata",
+      "inputBytes": 66,
+      "outputBytes": 64,
+      "durationMs": 1,
+      "peakRssBytes": 117178368
+    },
+    {
+      "fixture": "tests/fixtures/image-sample.webp",
+      "operation": "image.to_pdf",
+      "inputBytes": 66,
+      "outputBytes": 1192,
+      "durationMs": 11,
+      "peakRssBytes": 117243904
+    },
+    {
+      "fixture": "tests/fixtures/image-transparent.png",
+      "operation": "image.convert",
+      "inputBytes": 95,
+      "outputBytes": 100,
+      "durationMs": 2,
+      "peakRssBytes": 119037952
+    },
+    {
+      "fixture": "tests/fixtures/image-transparent.png",
+      "operation": "image.resize",
+      "inputBytes": 95,
+      "outputBytes": 84925,
+      "durationMs": 50,
+      "peakRssBytes": 162930688
+    },
+    {
+      "fixture": "tests/fixtures/image-transparent.png",
+      "operation": "image.compress",
+      "inputBytes": 95,
+      "outputBytes": 100,
+      "durationMs": 2,
+      "peakRssBytes": 119263232
+    },
+    {
+      "fixture": "tests/fixtures/image-transparent.png",
+      "operation": "image.strip_metadata",
+      "inputBytes": 95,
+      "outputBytes": 95,
+      "durationMs": 2,
+      "peakRssBytes": 119451648
+    },
+    {
+      "fixture": "tests/fixtures/image-transparent.png",
+      "operation": "image.to_pdf",
+      "inputBytes": 95,
+      "outputBytes": 1192,
+      "durationMs": 4,
+      "peakRssBytes": 119676928
+    },
+    {
+      "fixture": "tests/fixtures/image-exif-orientation-6.jpg",
+      "operation": "image.convert",
+      "inputBytes": 957,
+      "outputBytes": 66,
+      "durationMs": 5,
+      "peakRssBytes": 121679872
+    },
+    {
+      "fixture": "tests/fixtures/image-exif-orientation-6.jpg",
+      "operation": "image.resize",
+      "inputBytes": 957,
+      "outputBytes": 16019,
+      "durationMs": 30,
+      "peakRssBytes": 148762624
+    },
+    {
+      "fixture": "tests/fixtures/image-exif-orientation-6.jpg",
+      "operation": "image.compress",
+      "inputBytes": 957,
+      "outputBytes": 66,
+      "durationMs": 5,
+      "peakRssBytes": 121995264
+    },
+    {
+      "fixture": "tests/fixtures/image-exif-orientation-6.jpg",
+      "operation": "image.strip_metadata",
+      "inputBytes": 957,
+      "outputBytes": 269,
+      "durationMs": 5,
+      "peakRssBytes": 122208256
+    },
+    {
+      "fixture": "tests/fixtures/image-exif-orientation-6.jpg",
+      "operation": "image.to_pdf",
+      "inputBytes": 957,
+      "outputBytes": 1193,
+      "durationMs": 7,
+      "peakRssBytes": 122261504
+    },
+    {
+      "fixture": "image-12mp-generated.jpg",
+      "operation": "image.convert",
+      "inputBytes": 737400,
+      "outputBytes": 274098,
+      "durationMs": 656,
+      "peakRssBytes": 195293184
+    },
+    {
+      "fixture": "image-12mp-generated.jpg",
+      "operation": "image.resize",
+      "inputBytes": 737400,
+      "outputBytes": 240319,
+      "durationMs": 68,
+      "peakRssBytes": 189812736
+    },
+    {
+      "fixture": "image-12mp-generated.jpg",
+      "operation": "image.compress",
+      "inputBytes": 737400,
+      "outputBytes": 243158,
+      "durationMs": 621,
+      "peakRssBytes": 197713920
+    },
+    {
+      "fixture": "image-12mp-generated.jpg",
+      "operation": "image.strip_metadata",
+      "inputBytes": 737400,
+      "outputBytes": 641568,
+      "durationMs": 70,
+      "peakRssBytes": 224714752
+    },
+    {
+      "fixture": "image-12mp-generated.jpg",
+      "operation": "image.to_pdf",
+      "inputBytes": 737400,
+      "outputBytes": 854196,
+      "durationMs": 74,
+      "peakRssBytes": 212865024
+    },
+    {
+      "fixture": "tests/fixtures/image-heic-orientation-6.heic",
+      "operation": "image.convert",
+      "inputBytes": 64356,
+      "outputBytes": null,
+      "durationMs": null,
+      "peakRssBytes": null,
+      "status": "not measured",
+      "reason": "Native HEIC support is unavailable in this benchmark environment."
+    },
+    {
+      "fixture": "tests/fixtures/image-heic-orientation-6.heic",
+      "operation": "image.resize",
+      "inputBytes": 64356,
+      "outputBytes": null,
+      "durationMs": null,
+      "peakRssBytes": null,
+      "status": "not measured",
+      "reason": "Native HEIC support is unavailable in this benchmark environment."
+    },
+    {
+      "fixture": "tests/fixtures/image-heic-orientation-6.heic",
+      "operation": "image.compress",
+      "inputBytes": 64356,
+      "outputBytes": null,
+      "durationMs": null,
+      "peakRssBytes": null,
+      "status": "not measured",
+      "reason": "Native HEIC support is unavailable in this benchmark environment."
+    },
+    {
+      "fixture": "tests/fixtures/image-heic-orientation-6.heic",
+      "operation": "image.strip_metadata",
+      "inputBytes": 64356,
+      "outputBytes": null,
+      "durationMs": null,
+      "peakRssBytes": null,
+      "status": "not measured",
+      "reason": "Native HEIC support is unavailable in this benchmark environment."
+    },
+    {
+      "fixture": "tests/fixtures/image-heic-orientation-6.heic",
+      "operation": "image.to_pdf",
+      "inputBytes": 64356,
+      "outputBytes": null,
+      "durationMs": null,
+      "peakRssBytes": null,
+      "status": "not measured",
+      "reason": "Native HEIC support is unavailable in this benchmark environment."
+    }
+  ]
+}

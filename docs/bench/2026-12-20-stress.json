@@ -1,0 +1,74 @@
+{
+  "status": "completed",
+  "date": "2026-12-20",
+  "durationMs": 49379,
+  "scenario": "pdf.compress + doc.to_pdf concurrently",
+  "fixtures": {
+    "pdfPath": "/home/ubuntu/100mb.pdf",
+    "pdfBytes": 104970204,
+    "docxPath": "/home/ubuntu/berkasly-m0-04/tests/fixtures/docx-benchmark-50-page.docx",
+    "docxBytes": 54540
+  },
+  "jobs": {
+    "pdf": {
+      "id": "1d07f33c-60d4-4936-b212-dc16958d436b",
+      "status": "COMPLETED",
+      "metrics": {
+        "preset": "recommended",
+        "durationMs": 44216,
+        "filesTotal": 1,
+        "inputBytes": 104970204,
+        "outputBytes": 650577,
+        "filesCompleted": 1
+      }
+    },
+    "docx": {
+      "id": "20b2c69a-d873-41f3-a505-e0ae8e7ed0f1",
+      "status": "COMPLETED",
+      "metrics": {
+        "engine": "gotenberg",
+        "attempts": 1,
+        "filesTotal": 1,
+        "filesCompleted": 1
+      }
+    }
+  },
+  "worker": {
+    "containerId": "cee5d97a1e284169e5492c25d7682a687f300f21f679e728eb746b8dbf8a7b3e",
+    "dockerStatsPeakMemoryBytes": 163472998,
+    "dockerStatsSamples": 95,
+    "cgroupMemoryPeakBytes": 409206784,
+    "cgroupMemoryMaxBytes": 3221225472,
+    "status": "measured"
+  },
+  "runtime": {
+    "worker": {
+      "status": "running",
+      "oomKilled": false,
+      "restartCount": 0
+    },
+    "gotenberg": {
+      "status": "running",
+      "oomKilled": false,
+      "restartCount": 0
+    },
+    "web": {
+      "status": "running",
+      "oomKilled": false,
+      "restartCount": 0
+    },
+    "postRunHealth": {
+      "web": "healthy",
+      "worker": "healthy"
+    }
+  },
+  "dockerEvents": {
+    "worker": [
+      "container exec_create healthcheck",
+      "container exec_start healthcheck",
+      "container exec_die healthcheck exitCode=0"
+    ],
+    "restartOrOomEventsObserved": false
+  },
+  "source": "VPS SSH output from tools/bench/stress.mjs and Docker runtime capture; no credentials included."
+}

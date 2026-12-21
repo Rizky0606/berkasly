@@ -65,6 +65,7 @@ model StoredFile {
   pageCount    Int?
   width        Int?
   height       Int?
+  sourceFileId String?   @db.Uuid          // output/preview turunan dari file ini
   pinned       Boolean   @default(false)
   expiresAt    DateTime? @db.Timestamptz    // null hanya jika pinned
   deletedAt    DateTime? @db.Timestamptz
@@ -73,6 +74,8 @@ model StoredFile {
   user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
   producedBy   Job?       @relation("JobOutputs", fields: [jobId], references: [id], onDelete: SetNull)
   inputOf      JobInput[]
+  sourceFile   StoredFile? @relation("FileDerivatives", fields: [sourceFileId], references: [id], onDelete: SetNull)
+  derivedFiles StoredFile[] @relation("FileDerivatives")
 
   @@index([expiresAt])
   @@index([jobId])

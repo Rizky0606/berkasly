@@ -26,7 +26,7 @@ Mutasi (POST/PATCH/DELETE) memerlukan header `X-CSRF-Token` (dari `GET /api/auth
 
 ### `POST /api/auth/login`
 Body: `{ "email": string, "password": string }` → `200 { "user": { "id", "email" }, "csrfToken": string }` + `Set-Cookie`.
-Rate limit: 5 gagal / 15 menit per IP dan per akun; respons gagal seragam (`401 UNAUTHORIZED`) tanpa membedakan email/password.
+Rate limit: 5 gagal / 15 menit per IP dan per akun. Kredensial gagal mengembalikan respons seragam (`401 UNAUTHORIZED`) tanpa membedakan email/password; bucket yang melewati batas mengembalikan `429 RATE_LIMITED` dengan `Retry-After`.
 
 ### `POST /api/auth/logout` → `204`
 ### `GET /api/auth/me` → `200 { "user": {...}, "csrfToken": string }`
@@ -68,9 +68,9 @@ Tidak melayani SVG atau HTML.
 
 ### `POST /api/jobs`
 ```json
-{ "operation": "pdf.compress", "inputFileIds": ["<uuid>"], "options": { "preset": "recommended" } }
+{ "operation": "noop.copy", "inputFileIds": ["<uuid>"], "options": {} }
 ```
-→ `201 JobDto` (status `QUEUED`). Validasi: operasi dikenal, file milik owner dan belum kedaluwarsa, tipe cocok (registry), opsi lolos Zod, batas jumlah file.
+→ `201 JobDto` (status `QUEUED`). M0-10 menyediakan `noop.copy` hanya saat `NODE_ENV` bukan `production`. Validasi mencakup body, UUID file, kepemilikan, role `ORIGINAL`, status belum dihapus/kedaluwarsa, dan opsi Zod. Operasi lain menyusul bersama adapter.
 
 ```ts
 type JobDto = {
@@ -78,7 +78,7 @@ type JobDto = {
   stage: string | null; options: unknown;
   inputs: FileDto[]; outputs: FileDto[]; previews: FileDto[];
   warnings: { code: string; message: string; details?: unknown }[];
-  metrics?: { inputBytes?: number; outputBytes?: number; reductionPercent?: number; durationMs?: number; attempts?: number };
+  metrics?: { inputBytes?: number; outputBytes?: number; reductionPercent?: number; durationMs?: number; attempts?: number; finalBytes?: number; strategy?: string };
   error?: { code: string; message: string };
   queuedAt: string; startedAt?: string; finishedAt?: string;
 }
@@ -90,10 +90,17 @@ type JobDto = {
 ### `POST /api/jobs/:id/retry` → `201 JobDto` baru (hanya `FAILED|CANCELLED`, input masih ada)
 ### `GET /api/jobs/:id/archive` → stream ZIP berisi semua output (nama unik)
 
+Untuk `compress.target_size` pada PDF, warning `TARGET_NOT_REACHED` berarti seluruh kandidat yang diizinkan belum memenuhi `targetBytes`; hasil kandidat terkecil tetap dikembalikan. `warnings[].details` memuat `targetBytes` dan `finalBytes`. Metrics `attempts`, `finalBytes`, dan `strategy` merangkum jumlah percobaan, ukuran hasil akhir, dan kandidat yang dipilih. `strategy` menggunakan `printer`, `ebook`, `screen`, atau `custom-<dpi>`.
+
+`pdf.merge` menerima 2–10 PDF. Urutan `inputFileIds` pada request adalah urutan halaman hasil; UI menyediakan pengurutan ulang sebelum job dibuat. Operasi ini tidak memiliki opsi (`options: {}`). Setiap PDF diperiksa sebelum penggabungan; file rusak atau terlindungi kata sandi dilaporkan dengan nama file yang telah disanitasi. Total halaman dibatasi `MAX_PDF_PAGES`, dan jumlah halaman output harus sama dengan jumlah halaman seluruh input.
+
 ## Sistem
 
 ### `GET /api/health` (tanpa auth) → `200 { "status": "ok" }`
-Pemeriksaan ringan (proses hidup). Pemeriksaan dalam (DB, Redis, Gotenberg, disk) di `GET /api/health/deep` — **hanya dari jaringan internal/terautentikasi**.
+Pemeriksaan ringan proses hidup tanpa dependency downstream.
+
+### `GET /api/health/deep` (memerlukan sesi) → `200|503 DeepHealthReport`
+Memeriksa PostgreSQL, Redis/BullMQ, Gotenberg, dan ruang disk pada `DATA_DIR`. Respons `503` bila salah satu pemeriksaan gagal; detail hanya berupa status, latency, error class aman, dan angka ruang disk. Upload baru mengembalikan `507 INSUFFICIENT_STORAGE` bila ruang bebas di bawah `MIN_FREE_DISK_MB`.
 
 ## Contoh opsi per operasi (ringkas)
 
@@ -104,12 +111,13 @@ Pemeriksaan ringan (proses hidup). Pemeriksaan dalam (DB, Redis, Gotenberg, disk
 | `image.resize` | `{ mode: 'dimensions'|'percent', width?, height?, percent?, keepAspect: boolean, fit?: 'inside'|'cover' }` |
 | `image.compress` | `{ format?: 'same'|'jpeg'|'webp'|'png', quality: 1-100, stripMetadata: boolean }` |
 | `pdf.compress` | `{ preset: 'extreme'|'recommended'|'high'|'custom', dpi?: 50-300 }` |
-| `compress.target_size` | `{ targetBytes: number, minQuality?: 20-80 }` |
-| `pdf.split` | `{ mode: 'ranges'|'every_n'|'each_page', ranges?: '1-3,7', n?: number }` |
-| `pdf.extract_pages` | `{ ranges: '1-3,7' }` |
-| `pdf.rotate` | `{ angle: 90|180|270, ranges?: 'all'|'1-3' }` |
-| `pdf.reorder` | `{ order: number[] }` |
-| `pdf.to_images` | `{ format: 'png'|'jpeg', dpi: 72-300, ranges?: string }` |
+| `compress.target_size` | Gambar: `{ targetBytes: number, minQuality?: 1-85, maxAttempts?: 1-8 }`; PDF: `{ targetBytes: number, maxAttempts?: 1-8 }` (urutan `/printer` → `/ebook` → `/screen` → `custom-120` → `custom-96` → `custom-72` → `custom-60`, berhenti saat target tercapai) |
+| `pdf.merge` | `{}`; input 2–10 PDF, digabung sesuai urutan `inputFileIds` |
+| `pdf.split` | `{ mode: 'ranges'|'every_n'|'each_page', ranges?: '1-3,7', n?: number }`; `ranges` wajib untuk `ranges`, `n` bilangan positif untuk `every_n`, opsi ekstra ditolak, dan hasil selalu ZIP berisi PDF berurutan |
+| `pdf.extract_pages` | `{ ranges: '1-3,7' }`; rentang berupa nomor halaman positif, tanpa overlap/duplikasi, dan tanpa halaman di luar dokumen |
+| `pdf.rotate` | `{ angle: 90|180|270, ranges?: 'all'|'1-3' }`; `ranges` default `all` |
+| `pdf.reorder` | `{ pages: [{ page: number, rotation?: 0|90|180|270 }] }`; halaman dapat dihapus, diurutkan, dan diputar; minimal satu halaman |
+| `pdf.to_images` | `{ format: 'png'|'jpeg', dpi: 72-300, ranges?: string }`; hasil ZIP dan preview gambar per halaman |
 | `archive.zip_create` | `{ level?: 0-9 }` |
 
 Skema final adalah Zod di `packages/core/src/contracts/operations/*`; dokumen ini mengikuti kode setelah M1.

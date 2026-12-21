@@ -1,0 +1,1136 @@
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
+
+import {
+  AdapterRegistry,
+  AppError,
+  createLogger,
+  ErrorCode,
+  LocalStorageDriver,
+  createGotenbergDocToPdfAdapter,
+  createGhostscriptPdfTargetSizeAdapter,
+  createQpdfPdfMergeAdapter,
+  createQpdfPdfSplitAdapter,
+  createQpdfPdfExtractPagesAdapter,
+  createQpdfPdfRotateAdapter,
+  createQpdfPdfReorderAdapter,
+  createPopplerPdfToImagesAdapter,
+  createSharpImageCompressAdapter,
+  createSharpImageConvertAdapter,
+  createSharpImageResizeAdapter,
+  createSharpImageStripMetadataAdapter,
+  createSharpTargetSizeAdapter,
+  noopCopyAdapter,
+  type Adapter,
+  type AdapterContext,
+  type AdapterResult,
+  type ProcessingLimits,
+  imageToPdfAdapter,
+  type ImageConvertExecutor,
+  type PdfCompressExecutor
+} from '@berkasly/core';
+import { FileRole, JobStatus } from '@berkasly/db';
+import sharp from 'sharp';
+import { describe, expect, it, vi } from 'vitest';
+
+import { processJob, type ProcessorDependencies } from './processor.js';
+import { Semaphore } from './semaphore.js';
+import type { PdfExecutor } from './verify/pdf.js';
+
+function thumbnailExecutor(): PdfExecutor {
+  return async (_command, args) => {
+    const prefix = args?.at(-1);
+    if (prefix === undefined) throw new Error('missing thumbnail prefix');
+    await sharp({
+      create: { width: 2, height: 2, channels: 4, background: { r: 220, g: 220, b: 220, alpha: 1 } }
+    }).png().toFile(`${prefix}.png`);
+    return { stdout: '', stderr: '', exitCode: 0, signal: null };
+  };
+}
+
+interface TestState {
+  job: Record<string, unknown>;
+  outputs: Array<Record<string, unknown>>;
+}
+
+interface TestFixture {
+  dependencies: ProcessorDependencies;
+  storage: LocalStorageDriver;
+  state: TestState;
+  jobId: string;
+  workDir: string;
+  sourceKey: string;
+  cleanup(): Promise<void>;
+}
+
+function createDatabase(state: TestState): ProcessorDependencies['database'] {
+  return {
+    job: {
+      findUnique: async (args: unknown) => {
+        const query = args as { include?: unknown };
+        return query.include === undefined ? { status: state.job.status } : state.job;
+      },
+      updateMany: async (args: unknown) => {
+        const query = args as { where: Record<string, unknown>; data: Record<string, unknown> };
+        for (const [key, value] of Object.entries(query.where)) {
+          if (key !== 'id' && state.job[key] !== value) return { count: 0 };
+        }
+        for (const [key, value] of Object.entries(query.data)) {
+          if (key === 'attempts' && typeof value === 'object' && value !== null && 'increment' in value) {
+            state.job.attempts = Number(state.job.attempts ?? 0) + Number((value as { increment: number }).increment);
+          } else {
+            state.job[key] = value;
+          }
+        }
+        return { count: 1 };
+      }
+    },
+    storedFile: {
+      create: async (args: unknown) => {
+        const data = (args as { data: Record<string, unknown> }).data;
+        state.outputs.push(data);
+        return data;
+      },
+      delete: async (args: unknown) => {
+        const id = (args as { where: { id: string } }).where.id;
+        state.outputs = state.outputs.filter((output) => output.id !== id);
+        return {};
+      }
+    }
+  } as ProcessorDependencies['database'];
+}
+
+function makeAdapter(run: Adapter['run']): Adapter {
+  return {
+    id: randomUUID(),
+    operation: 'noop.copy',
+    resourceClass: 'light',
+    optionsSchema: noopCopyAdapter.optionsSchema,
+    canHandle: (inputs) => inputs.length > 0,
+    run
+  };
+}
+
+async function makeFixture(
+  adapter: Adapter = noopCopyAdapter,
+  fixtureOptions: { operation?: string; fixtureName?: string; fixtureBytes?: Buffer; originalName?: string; mime?: string; timeoutImageSeconds?: number; storageMaxBytes?: number } = {}
+): Promise<{
+  dependencies: ProcessorDependencies;
+  storage: LocalStorageDriver;
+  state: TestState;
+  jobId: string;
+  workDir: string;
+  sourceKey: string;
+  cleanup(): Promise<void>;
+}> {
+  const root = await mkdtemp(join(tmpdir(), 'berkasly-worker-'));
+  const storageRoot = join(root, 'storage');
+  const workDir = join(root, 'work');
+  const storage = new LocalStorageDriver(storageRoot);
+  const jobId = randomUUID();
+  const userId = randomUUID();
+  const fileId = randomUUID();
+  const sourceKey = `inputs/2026/01/${fileId}`;
+  const fixtureBytes = fixtureOptions.fixtureBytes ?? await readFile(new URL(`../../../tests/fixtures/${fixtureOptions.fixtureName ?? 'noop-copy.txt'}`, import.meta.url));
+  await storage.put(sourceKey, Readable.from([fixtureBytes]), { maxBytes: fixtureOptions.storageMaxBytes ?? 1_000_000 });
+  const state: TestState = {
+    job: {
+      id: jobId,
+      userId,
+      operation: fixtureOptions.operation ?? 'noop.copy',
+      status: JobStatus.QUEUED,
+      options: {},
+      inputs: [{
+        fileId,
+        position: 0,
+        file: {
+          id: fileId,
+          userId,
+          role: FileRole.ORIGINAL,
+          originalName: fixtureOptions.originalName ?? 'fixture.txt',
+          storageKey: sourceKey,
+          mime: fixtureOptions.mime ?? 'text/plain; charset=utf-8',
+          sizeBytes: BigInt(fixtureBytes.byteLength),
+          expiresAt: null,
+          deletedAt: null
+        }
+      }]
+    },
+    outputs: []
+  };
+  const config = {
+    WORK_DIR: workDir,
+    MAX_UPLOAD_MB: 1,
+    MAX_BATCH_FILES: 10,
+    MAX_PDF_PAGES: 10,
+    MAX_IMAGE_MEGAPIXELS: 10,
+    ZIP_MAX_ENTRIES: 10,
+    ZIP_MAX_RATIO: 10,
+    ZIP_MAX_TOTAL_MB: 10,
+    OUTPUT_TTL_HOURS: 24,
+    TIMEOUT_DOC_TO_PDF_S: 2,
+    TIMEOUT_PDF_COMPRESS_S: 2,
+    TIMEOUT_IMAGE_S: fixtureOptions.timeoutImageSeconds ?? 2,
+    TIMEOUT_PDF_TO_IMAGES_S: 2,
+    TIMEOUT_TARGET_SIZE_S: 2
+  } as ProcessorDependencies['config'];
+  const dependencies: ProcessorDependencies = {
+    database: createDatabase(state),
+    storage,
+    registry: new AdapterRegistry(),
+    heavySemaphore: new Semaphore(1),
+    logger: createLogger({ LOG_LEVEL: 'silent' }),
+    config,
+    previewExecutor: thumbnailExecutor()
+  };
+  dependencies.registry.register(adapter);
+  return {
+    dependencies,
+    storage,
+    state,
+    jobId,
+    workDir: join(workDir, jobId),
+    sourceKey,
+    cleanup: async () => {
+      await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => undefined);
+    }
+  };
+}
+
+async function makeBatchFixture(
+  adapter: Adapter,
+  additionalInputs: readonly { fixtureName?: string; originalName: string; mime?: string }[]
+): Promise<TestFixture> {
+  const fixture = await makeFixture(adapter);
+  const job = fixture.state.job as { inputs: Array<{ fileId: string; position: number; file: Record<string, unknown> }> };
+  const userId = String(fixture.state.job.userId);
+  for (let position = 1; position <= additionalInputs.length; position += 1) {
+    const definition = additionalInputs[position - 1];
+    if (definition === undefined) continue;
+    const fileId = randomUUID();
+    const sourceKey = `inputs/2026/01/${fileId}`;
+    const bytes = await readFile(new URL(`../../../tests/fixtures/${definition.fixtureName ?? 'noop-copy.txt'}`, import.meta.url));
+    await fixture.storage.put(sourceKey, Readable.from([bytes]), { maxBytes: 1_000_000 });
+    job.inputs.push({
+      fileId,
+      position,
+      file: {
+        id: fileId,
+        userId,
+        role: FileRole.ORIGINAL,
+        originalName: definition.originalName,
+        storageKey: sourceKey,
+        mime: definition.mime ?? 'text/plain; charset=utf-8',
+        sizeBytes: BigInt(bytes.byteLength),
+        expiresAt: null,
+        deletedAt: null
+      }
+    });
+  }
+  return fixture;
+}
+async function isPresent(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+
+  it('processes image.convert through Sharp, verifies dimensions, persists metadata, and cleans workDir', async () => {
+    const fixtureBytes = await sharp({
+      create: { width: 3, height: 2, channels: 4, background: { r: 20, g: 80, b: 160, alpha: 0.5 } }
+    }).png().toBuffer();
+    const fixture = await makeFixture(createSharpImageConvertAdapter(), {
+      operation: 'image.convert',
+      fixtureBytes,
+      originalName: 'gambar.png',
+      mime: 'image/png'
+    });
+    fixture.state.job.options = { format: 'jpeg' };
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'image.convert' }, fixture.dependencies);
+
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(1);
+      const output = fixture.state.outputs.find((file) => file.role === FileRole.OUTPUT);
+      expect(output).toMatchObject({ role: FileRole.OUTPUT, mime: 'image/jpeg', width: 3, height: 2, sourceFileId: String((fixture.state.job.inputs as Array<{ file: { id: string } }>)[0]?.file.id) });
+      const previews = fixture.state.outputs.filter((file) => file.role === FileRole.PREVIEW);
+      expect(previews).toHaveLength(2);
+      expect(previews).toEqual(expect.arrayContaining([
+        expect.objectContaining({ mime: 'image/webp', sourceFileId: String((fixture.state.job.inputs as Array<{ file: { id: string } }>)[0]?.file.id), width: 3, height: 2 }),
+        expect.objectContaining({ mime: 'image/webp', sourceFileId: output?.id, width: 3, height: 2 })
+      ]));
+      expect(await Promise.all(previews.map((preview) => fixture.storage.exists(String(preview.storageKey))))).toEqual([true, true]);
+      expect(fixture.state.job.warnings).toEqual([expect.objectContaining({ code: 'TRANSPARENCY_FLATTENED' })]);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it.each(['jpeg', 'webp'] as const)('processes HEIC to %s through heif-convert, verifies output, preserves original, and cleans workDir', async (format) => {
+    const heicBytes = await readFile(new URL('../../../tests/fixtures/image-heic-orientation-6.heic', import.meta.url));
+    const calls: { command: string; args: readonly string[] }[] = [];
+    const heifExecutor: ImageConvertExecutor = async (command, args) => {
+      calls.push({ command, args });
+      await sharp({ create: { width: 1200, height: 800, channels: 3, background: { r: 90, g: 120, b: 160 } } }).jpeg().toFile(args[1] as string);
+      return { stdout: '', stderr: '', exitCode: 0, signal: null };
+    };
+    const fixture = await makeFixture(createSharpImageConvertAdapter(heifExecutor), {
+      operation: 'image.convert', fixtureBytes: heicBytes, originalName: 'foto.heic', mime: 'image/heif'
+    });
+    fixture.state.job.options = { format };
+    const original = Buffer.from(heicBytes);
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'image.convert' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      const output = fixture.state.outputs.find((file) => file.role === FileRole.OUTPUT);
+      expect(output).toMatchObject({ mime: format === 'jpeg' ? 'image/jpeg' : 'image/webp', width: 1200, height: 800 });
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({ command: 'heif-convert', args: [expect.stringContaining('input-'), expect.stringContaining('-heif.jpg')] });
+      expect(fixture.state.outputs.filter((file) => file.role === FileRole.PREVIEW)).toHaveLength(2);
+      const sourceStream = await fixture.storage.getStream(fixture.sourceKey);
+      const sourceChunks: Buffer[] = [];
+      for await (const chunk of sourceStream) sourceChunks.push(Buffer.from(chunk));
+      expect(Buffer.concat(sourceChunks)).toEqual(original);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('processes one or more images into one ordered PDF, verifies pages, previews, originals, and cleanup', async () => {
+    const fixture = await makeBatchFixture(imageToPdfAdapter, [
+      { fixtureName: 'image-transparent.png', originalName: 'kedua.png', mime: 'image/png' }
+    ]);
+    const job = fixture.state.job as { inputs: Array<{ file: Record<string, unknown> }> };
+    const first = job.inputs[0];
+    if (first === undefined) throw new Error('first input missing');
+    first.file.originalName = 'pertama.webp';
+    first.file.mime = 'image/webp';
+    first.file.storageKey = fixture.sourceKey;
+    fixture.state.job.operation = 'image.to_pdf';
+    const firstBytes = await readFile(new URL('../../../tests/fixtures/image-sample.webp', import.meta.url));
+    await fixture.storage.delete(fixture.sourceKey);
+    await fixture.storage.put(fixture.sourceKey, Readable.from([firstBytes]), { maxBytes: 1_000_000 });
+    first.file.sizeBytes = BigInt(firstBytes.byteLength);
+    fixture.state.job.options = { pageSize: 'Letter', margin: 24 };
+    const pdfExecutor = vi.fn(async (_command: string, args?: readonly string[]) => ({
+      stdout: args?.[0] === '--show-npages' ? '2\n' : '', stderr: '', exitCode: 0, signal: null
+    }));
+    fixture.dependencies.pdfExecutor = pdfExecutor;
+    fixture.dependencies.previewExecutor = vi.fn<PdfExecutor>(thumbnailExecutor());
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'image.to_pdf' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      const output = fixture.state.outputs.find((file) => file.role === FileRole.OUTPUT);
+      expect(output).toMatchObject({ mime: 'application/pdf', pageCount: 2, sourceFileId: String((fixture.state.job.inputs as Array<{ file: { id: string } }>)[0]?.file.id) });
+      expect(fixture.state.outputs.filter((file) => file.role === FileRole.PREVIEW)).toHaveLength(1);
+      expect(pdfExecutor).toHaveBeenCalledWith('qpdf', ['--show-npages', expect.stringContaining('image-to-pdf.pdf')], expect.any(Object));
+      expect(await fixture.storage.exists(String(output?.storageKey))).toBe(true);
+      expect(await fixture.storage.exists(String(fixture.state.outputs.find((file) => file.role === FileRole.PREVIEW)?.storageKey))).toBe(true);
+      const firstStream = await fixture.storage.getStream(fixture.sourceKey);
+      const firstChunks: Buffer[] = [];
+      for await (const chunk of firstStream) firstChunks.push(Buffer.from(chunk));
+      expect(Buffer.concat(firstChunks)).toEqual(firstBytes);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('cancels aggregate image-to-PDF processing and cleans the work directory', async () => {
+    const fixture = await makeBatchFixture(imageToPdfAdapter, []);
+    fixture.state.job.operation = 'image.to_pdf';
+    const controller = new AbortController();
+    controller.abort();
+    try {
+      await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'image.to_pdf' }, fixture.dependencies, controller.signal))
+        .rejects.toMatchObject({ code: ErrorCode.CANCELLED });
+      expect(fixture.state.job.status).toBe(JobStatus.CANCELLED);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('processes image.compress through Sharp, persists size metrics, and cleans workDir', async () => {
+    const fixture = await makeFixture(createSharpImageCompressAdapter(), {
+      operation: 'image.compress',
+      fixtureName: 'image-sample.webp',
+      originalName: 'foto.webp',
+      mime: 'image/webp'
+    });
+    fixture.state.job.options = { format: 'webp', quality: 40, pngMode: 'lossless' };
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'image.compress' }, fixture.dependencies);
+
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(1);
+      const output = fixture.state.outputs.find((file) => file.role === FileRole.OUTPUT);
+      expect(output).toMatchObject({ role: FileRole.OUTPUT, mime: 'image/webp', sourceFileId: String((fixture.state.job.inputs as Array<{ file: { id: string } }>)[0]?.file.id) });
+      expect(fixture.state.outputs.filter((file) => file.role === FileRole.PREVIEW)).toHaveLength(2);
+      expect(fixture.state.job.metrics).toMatchObject({ inputBytes: Number((fixture.state.job.inputs as Array<{ file: { sizeBytes: bigint } }>)[0]?.file.sizeBytes) });
+      expect(Number((fixture.state.job.metrics as Record<string, unknown>).outputBytes)).toBeGreaterThan(0);
+      expect(await fixture.storage.exists(String(fixture.state.outputs[0]?.storageKey))).toBe(true);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+  it('processes compress.target_size through Sharp, persists search metrics, and cleans workDir', async () => {
+    const fixture = await makeFixture(createSharpTargetSizeAdapter(), {
+      operation: 'compress.target_size',
+      fixtureName: 'image-exif-orientation-6.jpg',
+      originalName: 'foto.jpg',
+      mime: 'image/jpeg'
+    });
+    fixture.state.job.options = { targetBytes: 500, minQuality: 1, maxAttempts: 8 };
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'compress.target_size' }, fixture.dependencies);
+
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      const output = fixture.state.outputs.find((file) => file.role === FileRole.OUTPUT);
+      expect(output).toMatchObject({ role: FileRole.OUTPUT, mime: 'image/jpeg', sourceFileId: String((fixture.state.job.inputs as Array<{ file: { id: string } }>)[0]?.file.id) });
+      const metrics = fixture.state.job.metrics as Record<string, unknown>;
+      expect(metrics).toMatchObject({ strategy: 'jpeg-quality-search' });
+      expect(Number(metrics.attempts)).toBeGreaterThan(0);
+      expect(Number(metrics.finalBytes)).toBeGreaterThan(0);
+      expect(Number(metrics.finalBytes)).toBeLessThanOrEqual(500);
+      expect(await fixture.storage.exists(String(output?.storageKey))).toBe(true);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('completes compress.target_size with TARGET_NOT_REACHED when target is impossible, and cleans workDir', async () => {
+    const fixture = await makeFixture(createSharpTargetSizeAdapter(), {
+      operation: 'compress.target_size',
+      fixtureName: 'image-exif-orientation-6.jpg',
+      originalName: 'foto.jpg',
+      mime: 'image/jpeg'
+    });
+    fixture.state.job.options = { targetBytes: 1, minQuality: 1, maxAttempts: 8 };
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'compress.target_size' }, fixture.dependencies);
+
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.job.warnings).toEqual([expect.objectContaining({ code: 'TARGET_NOT_REACHED' })]);
+      const output = fixture.state.outputs.find((file) => file.role === FileRole.OUTPUT);
+      expect(output).toMatchObject({ role: FileRole.OUTPUT, mime: 'image/jpeg' });
+      const metrics = fixture.state.job.metrics as Record<string, unknown>;
+      expect(Number(metrics.attempts)).toBeGreaterThan(0);
+      expect(Number(metrics.finalBytes)).toBeGreaterThan(1);
+      expect(String(metrics.strategy)).toBe('jpeg-quality-dimensions-target-not-reached');
+      expect(await fixture.storage.exists(String(output?.storageKey))).toBe(true);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('processes image.strip_metadata, verifies metadata removal and GPS absence, preserves originals, and cleans workDir', async () => {
+    const fixtureBytes = await readFile(new URL('../../../tests/fixtures/image-exif-orientation-6.jpg', import.meta.url));
+    const gpsFixture = await sharp(fixtureBytes).withExifMerge({
+      IFD0: { Make: 'Berkasly test' },
+      IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '1/1 2/1 3/1', GPSLongitudeRef: 'E', GPSLongitude: '4/1 5/1 6/1' }
+    }).jpeg().toBuffer();
+    const fixture = await makeFixture(createSharpImageStripMetadataAdapter(), {
+      operation: 'image.strip_metadata',
+      fixtureBytes: gpsFixture,
+      originalName: 'foto.jpg',
+      mime: 'image/jpeg'
+    });
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'image.strip_metadata' }, fixture.dependencies);
+
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      const output = fixture.state.outputs.find((file) => file.role === FileRole.OUTPUT);
+      expect(output).toMatchObject({ role: FileRole.OUTPUT, mime: 'image/jpeg', width: 2, height: 3 });
+      const outputBytes = await fixture.storage.getStream(String(output?.storageKey));
+      const chunks: Buffer[] = [];
+      for await (const chunk of outputBytes) chunks.push(Buffer.from(chunk));
+      const metadata = await sharp(Buffer.concat(chunks)).metadata();
+      expect(metadata).toMatchObject({ format: 'jpeg', width: 2, height: 3 });
+      expect(metadata.exif).toBeUndefined();
+      expect(metadata.iptc).toBeUndefined();
+      expect(metadata.xmp).toBeUndefined();
+      expect(fixture.state.outputs.filter((file) => file.role === FileRole.PREVIEW)).toHaveLength(2);
+      expect(fixture.state.job.warnings).toEqual([]);
+      const sourceStream = await fixture.storage.getStream(fixture.sourceKey);
+      const sourceChunks: Buffer[] = [];
+      for await (const chunk of sourceStream) sourceChunks.push(Buffer.from(chunk));
+      expect(Buffer.concat(sourceChunks)).toEqual(gpsFixture);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('completes pass-through GIF jobs with METADATA_NOT_REMOVED and preserves animated bytes', async () => {
+    const fixtureBytes = await readFile(new URL('../../../tests/fixtures/image-animated.gif', import.meta.url));
+    const fixture = await makeFixture(createSharpImageStripMetadataAdapter(), {
+      operation: 'image.strip_metadata',
+      fixtureBytes,
+      originalName: 'animasi.gif',
+      mime: 'image/gif'
+    });
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'image.strip_metadata' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.job.warnings).toEqual([expect.objectContaining({ code: 'METADATA_NOT_REMOVED' })]);
+      const output = fixture.state.outputs.find((file) => file.role === FileRole.OUTPUT);
+      expect(output).toMatchObject({ role: FileRole.OUTPUT, mime: 'image/gif' });
+      const stream = await fixture.storage.getStream(String(output?.storageKey));
+      const chunks: Buffer[] = [];
+      for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+      expect(Buffer.concat(chunks)).toEqual(fixtureBytes);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('processes image.resize through Sharp, persists resized dimensions and warnings, and cleans workDir', async () => {
+    const fixture = await makeFixture(createSharpImageResizeAdapter(), {
+      operation: 'image.resize',
+      fixtureName: 'image-exif-orientation-6.jpg',
+      originalName: 'foto.jpg',
+      mime: 'image/jpeg'
+    });
+    fixture.state.job.options = { mode: 'dimensions', width: 10, height: 10, preserveAspectRatio: true, fit: 'inside' };
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'image.resize' }, fixture.dependencies);
+
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(1);
+      const output = fixture.state.outputs.find((file) => file.role === FileRole.OUTPUT);
+      expect(output).toMatchObject({ role: FileRole.OUTPUT, mime: 'image/jpeg', width: 7, height: 10, sourceFileId: String((fixture.state.job.inputs as Array<{ file: { id: string } }>)[0]?.file.id) });
+      expect(fixture.state.outputs.filter((file) => file.role === FileRole.PREVIEW)).toHaveLength(2);
+      expect(fixture.state.job.warnings).toEqual([expect.objectContaining({ code: 'UPSCALE_APPLIED' })]);
+      expect(await fixture.storage.exists(String(fixture.state.outputs[0]?.storageKey))).toBe(true);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+describe('processJob', () => {
+  it('fails an animated GIF safely and cleans the job workDir', async () => {
+    const fixture = await makeFixture(createSharpImageConvertAdapter(), {
+      operation: 'image.convert',
+      fixtureName: 'image-animated.gif',
+      originalName: 'animasi.gif',
+      mime: 'image/gif'
+    });
+    fixture.state.job.options = { format: 'webp' };
+    try {
+      await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'image.convert' }, fixture.dependencies))
+        .rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_TYPE });
+      expect(fixture.state.job.status).toBe(JobStatus.FAILED);
+      expect(fixture.state.outputs).toHaveLength(0);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('processes two inputs sequentially and persists one output per input', async () => {
+    const fixture = await makeBatchFixture(noopCopyAdapter, [{ originalName: 'kedua.txt' }]);
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'noop.copy' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(2);
+      expect(fixture.state.job.warnings).toEqual([]);
+      expect(fixture.state.job.metrics).toMatchObject({ filesTotal: 2, filesCompleted: 2, currentFileIndex: 1, currentFileName: 'kedua.txt' });
+      const progress = JSON.parse(String((fixture.state.job.metrics as Record<string, unknown>).fileProgress)) as Array<{ index: number; status: string }>;
+      expect(progress).toEqual([
+        { index: 0, fileId: expect.any(String), name: 'fixture.txt', status: 'completed' },
+        { index: 1, fileId: expect.any(String), name: 'kedua.txt', status: 'completed' }
+      ]);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('continues after one file failure and records a safe FILE_FAILED warning', async () => {
+    let calls = 0;
+    const adapter = makeAdapter(async (context: AdapterContext<unknown>): Promise<AdapterResult> => {
+      calls += 1;
+      if (calls === 1) throw new AppError(ErrorCode.CORRUPT_FILE, 'raw path C:\\\\private\\\\bad.txt');
+      const input = context.inputs[0];
+      if (input === undefined) throw new AppError(ErrorCode.INTERNAL, 'missing input');
+      const outputPath = join(context.workDir, 'output.txt');
+      await writeFile(outputPath, await readFile(input.path));
+      return { outputs: [{ path: outputPath, mime: input.mime, suggestedName: `copy-${input.originalName}`, role: 'OUTPUT' }], warnings: [] };
+    });
+    const fixture = await makeBatchFixture(adapter, [{ originalName: 'second.txt' }]);
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'noop.copy' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(1);
+      expect(fixture.state.job.warnings).toEqual([{
+        code: 'FILE_FAILED',
+        message: 'fixture.txt: CORRUPT_FILE',
+        details: { fileId: String((fixture.state.job.inputs as Array<{ file: { id: string } }>)[0]?.file.id), fileName: 'fixture.txt', errorCode: 'CORRUPT_FILE' }
+      }]);
+      expect(calls).toBe(2);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('fails with no outputs when every input fails', async () => {
+    const fixture = await makeBatchFixture(makeAdapter(async () => {
+      throw new AppError(ErrorCode.TYPE_MISMATCH, 'raw details');
+    }), [{ originalName: 'second.txt' }]);
+    try {
+      await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'noop.copy' }, fixture.dependencies))
+        .rejects.toMatchObject({ code: ErrorCode.TYPE_MISMATCH });
+      expect(fixture.state.job.status).toBe(JobStatus.FAILED);
+      expect(fixture.state.outputs).toHaveLength(0);
+      expect(fixture.state.job.warnings).toHaveLength(2);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('rejects a zero-byte input, marks the job failed, and removes the work directory', async () => {
+    const fixture = await makeFixture(noopCopyAdapter, { fixtureBytes: Buffer.alloc(0) });
+    try {
+      await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'noop.copy' }, fixture.dependencies))
+        .rejects.toMatchObject({ code: ErrorCode.CORRUPT_FILE });
+      expect(fixture.state.job.status).toBe(JobStatus.FAILED);
+      expect(fixture.state.job.errorMessage).toBe('fixture.txt: File rusak atau tidak dapat dibaca.');
+      expect(fixture.state.outputs).toHaveLength(0);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('copies input, persists output, and removes the work directory', async () => {
+    const fixture = await makeFixture();
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'noop.copy' }, fixture.dependencies);
+
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.outputs).toHaveLength(1);
+      expect(fixture.state.outputs[0]?.role).toBe(FileRole.OUTPUT);
+      expect(await fixture.storage.exists(String(fixture.state.outputs[0]?.storageKey))).toBe(true);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('marks adapter failures safely and cleans the work directory', async () => {
+    const fixture = await makeFixture(makeAdapter(async () => {
+      throw new AppError(ErrorCode.ENGINE_FAILED, 'raw engine path C:\\secret\\input.txt');
+    }));
+    try {
+      await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'noop.copy' }, fixture.dependencies))
+        .rejects.toMatchObject({ code: ErrorCode.ENGINE_FAILED });
+      expect(fixture.state.job.status).toBe(JobStatus.FAILED);
+      expect(fixture.state.job.errorMessage).toBe('Engine gagal memproses file.');
+      expect(String(fixture.state.job.errorMessage)).not.toContain('secret');
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('maps an aborted adapter to CANCELLED and cleans the work directory', async () => {
+    let started!: () => void;
+    const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+    const adapter = makeAdapter(async (context: AdapterContext<unknown>): Promise<AdapterResult> => {
+      started();
+      await new Promise<void>((_resolve, reject) => {
+        context.signal.addEventListener('abort', () => reject(new AppError(ErrorCode.CANCELLED, 'dibatalkan')), { once: true });
+      });
+      return { outputs: [], warnings: [] };
+    });
+    const fixture = await makeFixture(adapter);
+    const controller = new AbortController();
+    try {
+      const processing = processJob(
+        { jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'noop.copy' },
+        fixture.dependencies,
+        controller.signal
+      );
+      await startedPromise;
+      controller.abort();
+      await expect(processing).rejects.toMatchObject({ code: ErrorCode.CANCELLED });
+      expect(fixture.state.job.status).toBe(JobStatus.CANCELLED);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('cancels a job when its RUNNING status changes in the database', async () => {
+    let started!: () => void;
+    const startedPromise = new Promise<void>((resolve) => { started = resolve; });
+    const adapter = makeAdapter(async (context: AdapterContext<unknown>): Promise<AdapterResult> => {
+      started();
+      await new Promise<void>((resolve) => {
+        context.signal.addEventListener('abort', () => resolve(), { once: true });
+      });
+      return { outputs: [], warnings: [] };
+    });
+    const fixture = await makeFixture(adapter);
+    try {
+      const processing = processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'noop.copy' }, fixture.dependencies);
+      await startedPromise;
+      fixture.state.job.status = JobStatus.CANCELLED;
+      await expect(processing).rejects.toMatchObject({ code: ErrorCode.CANCELLED });
+      expect(fixture.state.job.status).toBe(JobStatus.CANCELLED);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('times out a running adapter and cleans the work directory', async () => {
+    let aborted = false;
+    const adapter = makeAdapter(async (context: AdapterContext<unknown>): Promise<AdapterResult> => {
+      await new Promise<void>((resolve) => {
+        context.signal.addEventListener('abort', () => {
+          aborted = true;
+          resolve();
+        }, { once: true });
+      });
+      return { outputs: [], warnings: [] };
+    });
+    const fixture = await makeFixture(adapter, { timeoutImageSeconds: 0.01 });
+    try {
+      await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'noop.copy' }, fixture.dependencies))
+        .rejects.toMatchObject({ code: ErrorCode.TIMEOUT });
+      expect(aborted).toBe(true);
+      expect(fixture.state.job.status).toBe(JobStatus.FAILED);
+      expect(fixture.state.job.errorCode).toBe(ErrorCode.TIMEOUT);
+      expect(fixture.state.job.errorMessage).toBe('Pemrosesan melewati batas waktu.');
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('bounds long astral-Unicode output names without creating lone surrogates', async () => {
+    const fixture = await makeFixture(noopCopyAdapter, { originalName: `${'😀'.repeat(300)}.txt` });
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'noop.copy' }, fixture.dependencies);
+      const outputName = String(fixture.state.outputs[0]?.originalName);
+      expect(Array.from(outputName)).toHaveLength(255);
+      expect(outputName).not.toMatch(/[\uD800-\uDFFF]/u);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('processes DOCX through Gotenberg, verifies PDF with qpdf, and persists output', async () => {
+    const pdf = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a, 0x66, 0x69, 0x78, 0x74, 0x75, 0x72, 0x65, 0x0a]);
+    const fetchMock = vi.fn(async () => new Response(pdf, { status: 200 }));
+    const adapter = createGotenbergDocToPdfAdapter('http://gotenberg:3000', {
+      fetch: fetchMock as typeof fetch,
+      sleep: vi.fn(async () => undefined)
+    });
+    const fixture = await makeFixture(adapter, {
+      operation: 'doc.to_pdf',
+      fixtureName: 'doc-to-pdf.docx',
+      originalName: 'laporan.docx',
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    });
+    const pdfExecutor = vi.fn(async (_command: string, args?: readonly string[]) => ({
+      stdout: args?.[0] === '--show-npages' ? `1${String.fromCharCode(10)}` : '',
+      stderr: '',
+      exitCode: 0,
+      signal: null
+    }));
+    fixture.dependencies.pdfExecutor = pdfExecutor;
+    const previewExecutor = vi.fn<PdfExecutor>(thumbnailExecutor());
+    fixture.dependencies.previewExecutor = previewExecutor;
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'doc.to_pdf' }, fixture.dependencies);
+
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.outputs).toHaveLength(2);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.PREVIEW)).toHaveLength(1);
+      expect(fixture.state.outputs.find((output) => output.role === FileRole.OUTPUT)?.pageCount).toBe(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(pdfExecutor).toHaveBeenNthCalledWith(1, 'qpdf', ['--check', expect.stringContaining('document.pdf')], expect.any(Object));
+      expect(pdfExecutor).toHaveBeenNthCalledWith(2, 'qpdf', ['--show-npages', expect.stringContaining('document.pdf')], expect.any(Object));
+      expect(previewExecutor).toHaveBeenCalledWith(
+        'pdftoppm',
+        ['-r', '60', '-f', '1', '-l', '1', '-singlefile', '-png', expect.stringContaining('document.pdf'), expect.stringContaining('document-preview')],
+        expect.any(Object)
+      );
+      expect(await fixture.storage.exists(String(fixture.state.outputs.find((output) => output.role === FileRole.OUTPUT)?.storageKey))).toBe(true);
+      expect(await fixture.storage.exists(String(fixture.state.outputs.find((output) => output.role === FileRole.PREVIEW)?.storageKey))).toBe(true);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it.each([
+    ['doc-to-pdf.xlsx', 'laporan.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
+    ['doc-to-pdf.pptx', 'presentasi.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+    ['doc-to-pdf.txt', 'catatan.txt', 'text/plain; charset=utf-8']
+  ] as const)('processes %s through the worker pipeline and cleans workDir', async (fixtureName, originalName, mime) => {
+    const pdf = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a, 0x66, 0x69, 0x78, 0x74, 0x75, 0x72, 0x65, 0x0a]);
+    const fetchMock = vi.fn(async () => new Response(pdf, { status: 200 }));
+    const adapter = createGotenbergDocToPdfAdapter('http://gotenberg:3000', {
+      fetch: fetchMock as typeof fetch,
+      sleep: vi.fn(async () => undefined)
+    });
+    const fixture = await makeFixture(adapter, { operation: 'doc.to_pdf', fixtureName, originalName, mime });
+    fixture.dependencies.pdfExecutor = vi.fn(async (_command: string, args?: readonly string[]) => ({
+      stdout: args?.[0] === '--show-npages' ? `1${String.fromCharCode(10)}` : '',
+      stderr: '',
+      exitCode: 0,
+      signal: null
+    }));
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'doc.to_pdf' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.outputs).toHaveLength(2);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.PREVIEW)).toHaveLength(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(await fixture.storage.exists(String(fixture.state.outputs.find((output) => output.role === FileRole.OUTPUT)?.storageKey))).toBe(true);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('fails DOCX job when pdftoppm cannot create a thumbnail', async () => {
+    const adapter = createGotenbergDocToPdfAdapter('http://gotenberg:3000', {
+      fetch: vi.fn(async () => new Response(Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a]), { status: 200 })) as typeof fetch
+    });
+    const fixture = await makeFixture(adapter, {
+      operation: 'doc.to_pdf',
+      fixtureName: 'doc-to-pdf.docx',
+      originalName: 'thumbnail-failed.docx',
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    });
+    fixture.dependencies.pdfExecutor = vi.fn(async (_command: string, args?: readonly string[]) => ({
+      stdout: args?.[0] === '--show-npages' ? '1\n' : '',
+      stderr: '',
+      exitCode: 0,
+      signal: null
+    }));
+    fixture.dependencies.previewExecutor = vi.fn(async () => ({ stdout: '', stderr: 'pdftoppm failed', exitCode: 1, signal: null }));
+    try {
+      await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'doc.to_pdf' }, fixture.dependencies))
+        .rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+      expect(fixture.state.job.status).toBe(JobStatus.FAILED);
+      expect(fixture.state.outputs).toHaveLength(0);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('fails DOCX job when qpdf rejects the generated PDF', async () => {
+    const adapter = createGotenbergDocToPdfAdapter('http://gotenberg:3000', {
+      fetch: vi.fn(async () => new Response(Buffer.from([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x37, 0x0a]), { status: 200 })) as typeof fetch
+    });
+    const fixture = await makeFixture(adapter, {
+      operation: 'doc.to_pdf',
+      fixtureName: 'doc-to-pdf.docx',
+      originalName: 'rusak.docx',
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    });
+    fixture.dependencies.pdfExecutor = vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 2, signal: null }));
+    try {
+      await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'doc.to_pdf' }, fixture.dependencies))
+        .rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+      expect(fixture.state.job.status).toBe(JobStatus.FAILED);
+      expect(fixture.state.job.errorMessage).toBe('Output hasil proses tidak valid.');
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('processes PDF target-size through Ghostscript, persists preview and metrics, and cleans workDir', async () => {
+    const pdf = Buffer.from('%PDF-1.7\nfixture\n');
+    const executor = vi.fn<PdfCompressExecutor>(async (command, args = []) => {
+      if (command === 'pdfinfo') return { stdout: 'Encrypted: no\n', stderr: '', exitCode: 0, signal: null };
+      if (command === 'qpdf' && args[0] === '--check') return { stdout: '', stderr: '', exitCode: 0, signal: null };
+      if (command === 'qpdf' && args[0] === '--show-npages') return { stdout: '1\n', stderr: '', exitCode: 0, signal: null };
+      if (command === 'gs') {
+        const output = args.find((value) => value.startsWith('-sOutputFile='));
+        if (output === undefined) throw new Error('missing output');
+        await writeFile(output.slice('-sOutputFile='.length), Buffer.concat([pdf, Buffer.alloc(120 - pdf.length, 1)]));
+      }
+      return { stdout: '', stderr: '', exitCode: 0, signal: null };
+    });
+    const fixture = await makeFixture(createGhostscriptPdfTargetSizeAdapter(executor), { operation: 'compress.target_size', fixtureBytes: pdf, originalName: 'laporan.pdf', mime: 'application/pdf' });
+    fixture.state.job.options = { targetBytes: 120, maxAttempts: 3 };
+    fixture.dependencies.pdfExecutor = executor;
+    fixture.dependencies.previewExecutor = thumbnailExecutor();
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'compress.target_size' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.job.metrics).toMatchObject({ attempts: 1, finalBytes: 120, strategy: 'printer' });
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(1);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.PREVIEW)).toHaveLength(1);
+      expect(fixture.state.job.warnings).toEqual([]);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally { await fixture.cleanup(); }
+  });
+
+  it('records TARGET_NOT_REACHED for PDF target-size and cleans workDir', async () => {
+    const pdf = Buffer.from('%PDF-1.7\nfixture\n');
+    const executor = vi.fn<PdfCompressExecutor>(async (command, args = []) => {
+      if (command === 'pdfinfo') return { stdout: 'Encrypted: no\n', stderr: '', exitCode: 0, signal: null };
+      if (command === 'qpdf' && args[0] === '--check') return { stdout: '', stderr: '', exitCode: 0, signal: null };
+      if (command === 'qpdf' && args[0] === '--show-npages') return { stdout: '1\n', stderr: '', exitCode: 0, signal: null };
+      if (command === 'gs') {
+        const output = args.find((value) => value.startsWith('-sOutputFile='));
+        if (output !== undefined) await writeFile(output.slice('-sOutputFile='.length), Buffer.concat([pdf, Buffer.alloc(120 - pdf.length, 1)]));
+      }
+      return { stdout: '', stderr: '', exitCode: 0, signal: null };
+    });
+    const fixture = await makeFixture(createGhostscriptPdfTargetSizeAdapter(executor), { operation: 'compress.target_size', fixtureBytes: pdf, originalName: 'besar.pdf', mime: 'application/pdf' });
+    fixture.state.job.options = { targetBytes: 10, maxAttempts: 2 };
+    fixture.dependencies.pdfExecutor = executor;
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'compress.target_size' }, fixture.dependencies);
+      expect(fixture.state.job.warnings).toEqual([expect.objectContaining({ code: 'TARGET_NOT_REACHED' })]);
+      expect(fixture.state.job.metrics).toMatchObject({ attempts: 2, finalBytes: 120 });
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally { await fixture.cleanup(); }
+  });
+
+  it('splits a PDF into a ZIP, persists the archive, and cleans workDir', async () => {
+    const pdf = Buffer.from('%PDF-1.7\nfixture\n');
+    const executor = vi.fn<PdfCompressExecutor>(async (command, args = []) => {
+      if (command !== 'qpdf') throw new Error(`unexpected command: ${command}`);
+      if (args[0] === '--check') return { stdout: '', stderr: '', exitCode: 0, signal: null };
+      if (args[0] === '--show-npages') {
+        return { stdout: args[1]?.includes('.split-') === true ? '2\n' : '3\n', stderr: '', exitCode: 0, signal: null };
+      }
+      if (args[1] === '--pages') {
+        const output = args.at(-1);
+        if (output !== undefined) await writeFile(output, pdf);
+        return { stdout: '', stderr: '', exitCode: 0, signal: null };
+      }
+      throw new Error('unexpected qpdf arguments');
+    });
+    const fixture = await makeFixture(createQpdfPdfSplitAdapter(executor), {
+      operation: 'pdf.split', fixtureBytes: pdf, originalName: 'laporan.pdf', mime: 'application/pdf'
+    });
+    // The worker stores local inputs without a .pdf extension; match the QPDF subcommand position.
+    fixture.state.job.options = { mode: 'ranges', ranges: '1-2' };
+    fixture.dependencies.pdfExecutor = executor;
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'pdf.split' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(1);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.PREVIEW)).toHaveLength(0);
+      expect(fixture.state.outputs[0]).toMatchObject({ mime: 'application/zip', originalName: 'laporan-split.zip' });
+      expect(await fixture.storage.exists(String(fixture.state.outputs[0]?.storageKey))).toBe(true);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally { await fixture.cleanup(); }
+  });
+
+  it('rejects invalid split ranges before transformation in the worker', async () => {
+    const pdf = Buffer.from('%PDF-1.7\nfixture\n');
+    let transformed = false;
+    const executor = vi.fn<PdfCompressExecutor>(async (command, args = []) => {
+      if (command !== 'qpdf') throw new Error(`unexpected command: ${command}`);
+      if (args[0] === '--check') return { stdout: '', stderr: '', exitCode: 0, signal: null };
+      if (args[0] === '--show-npages') return { stdout: '3\n', stderr: '', exitCode: 0, signal: null };
+      if (args[1] === '--pages') { transformed = true; return { stdout: '', stderr: '', exitCode: 0, signal: null }; }
+      throw new Error('unexpected qpdf arguments');
+    });
+    const fixture = await makeFixture(createQpdfPdfSplitAdapter(executor), {
+      operation: 'pdf.split', fixtureBytes: pdf, originalName: 'invalid.pdf', mime: 'application/pdf'
+    });
+    fixture.state.job.options = { mode: 'ranges', ranges: '1-4' };
+    try {
+      await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'pdf.split' }, fixture.dependencies))
+        .rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
+      expect(transformed).toBe(false);
+      expect(fixture.state.job.status).toBe(JobStatus.FAILED);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally { await fixture.cleanup(); }
+  });
+
+  it('extracts PDF pages, persists the PDF preview, and cleans workDir', async () => {
+    const pdf = Buffer.from('%PDF-1.7\nfixture\n');
+    const executor = vi.fn<PdfCompressExecutor>(async (command, args = []) => {
+      if (command !== 'qpdf') throw new Error(`unexpected command: ${command}`);
+      if (args[0] === '--check') return { stdout: '', stderr: '', exitCode: 0, signal: null };
+      if (args[0] === '--show-npages') {
+        return { stdout: args[1]?.includes('extracted.pdf') === true ? '2\n' : '3\n', stderr: '', exitCode: 0, signal: null };
+      }
+      if (args[1] === '--pages') {
+        const output = args.at(-1);
+        if (output !== undefined) await writeFile(output, pdf);
+        return { stdout: '', stderr: '', exitCode: 0, signal: null };
+      }
+      throw new Error('unexpected qpdf arguments');
+    });
+    const fixture = await makeFixture(createQpdfPdfExtractPagesAdapter(executor), {
+      operation: 'pdf.extract_pages', fixtureBytes: pdf, originalName: 'laporan.pdf', mime: 'application/pdf'
+    });
+    fixture.state.job.options = { ranges: '1-2' };
+    fixture.dependencies.pdfExecutor = executor;
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'pdf.extract_pages' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(1);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.PREVIEW)).toHaveLength(1);
+      expect(fixture.state.outputs.find((output) => output.role === FileRole.OUTPUT)).toMatchObject({ mime: 'application/pdf', pageCount: 2 });
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally { await fixture.cleanup(); }
+  });
+
+  it('rotates selected PDF pages, verifies pdfinfo rotations, previews, and cleans workDir', async () => {
+    const pdf = Buffer.from('%PDF-1.7\nfixture\n');
+    const executor = vi.fn<PdfCompressExecutor>(async (command, args = []) => {
+      if (command === 'qpdf') {
+        if (args[0] === '--check') return { stdout: '', stderr: '', exitCode: 0, signal: null };
+        if (args[0] === '--show-npages') return { stdout: '3\n', stderr: '', exitCode: 0, signal: null };
+        if (args[1]?.startsWith('--rotate=')) {
+          const output = args.at(-1);
+          if (output !== undefined) await writeFile(output, pdf);
+          return { stdout: '', stderr: '', exitCode: 0, signal: null };
+        }
+      }
+      if (command === 'pdfinfo') {
+        const output = args.at(-1)?.includes('rotated.pdf') === true;
+        return {
+          stdout: output ? 'Page 1 rot: 90\nPage 2 rot: 90\nPage 3 rot: 0\n' : 'Page 1 rot: 0\nPage 2 rot: 0\nPage 3 rot: 0\n',
+          stderr: '', exitCode: 0, signal: null
+        };
+      }
+      throw new Error('unexpected engine arguments');
+    });
+    const fixture = await makeFixture(createQpdfPdfRotateAdapter(executor), {
+      operation: 'pdf.rotate', fixtureBytes: pdf, originalName: 'laporan.pdf', mime: 'application/pdf'
+    });
+    fixture.state.job.options = { angle: 90, ranges: '1-2' };
+    fixture.dependencies.pdfExecutor = executor;
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'pdf.rotate' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(1);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.PREVIEW)).toHaveLength(1);
+      expect(fixture.state.outputs.find((output) => output.role === FileRole.OUTPUT)).toMatchObject({ mime: 'application/pdf', pageCount: 3 });
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally { await fixture.cleanup(); }
+  });
+
+  it('merges PDFs in position order, verifies pages, previews, and cleans workDir', async () => {
+    const pdf = Buffer.from('%PDF-1.7\nfixture\n');
+    const executor = vi.fn<PdfCompressExecutor>(async (command, args = []) => {
+      if (command === 'qpdf' && args[0] === '--check') return { stdout: '', stderr: '', exitCode: 0, signal: null };
+      if (command === 'qpdf' && args[0] === '--show-npages') {
+        return { stdout: args[1]?.endsWith('merged.pdf') === true ? '2\n' : '1\n', stderr: '', exitCode: 0, signal: null };
+      }
+      if (command === 'qpdf' && args[0] === '--empty') { const output = args.at(-1); if (output) await writeFile(output, pdf); }
+      return { stdout: '', stderr: '', exitCode: 0, signal: null };
+    });
+    const fixture = await makeBatchFixture(createQpdfPdfMergeAdapter(executor), [{ originalName: 'kedua.pdf' }]);
+    fixture.state.job.operation = 'pdf.merge';
+    const inputs = fixture.state.job.inputs as Array<{ file: { mime: string; storageKey: string; sizeBytes: bigint } }>;
+    inputs.forEach((entry) => { entry.file.mime = 'application/pdf'; entry.file.sizeBytes = BigInt(pdf.length); });
+    for (const entry of inputs) {
+      await fixture.storage.delete(entry.file.storageKey).catch(() => undefined);
+      await fixture.storage.put(entry.file.storageKey, Readable.from([pdf]), { maxBytes: 1_000_000 });
+    }
+    fixture.dependencies.pdfExecutor = executor;
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'pdf.merge' }, fixture.dependencies);
+      const merge = executor.mock.calls.find(([command, args]) => command === 'qpdf' && args?.[0] === '--empty');
+      const mergeArgs = merge?.[1];
+      expect(mergeArgs?.[0]).toBe('--empty');
+      expect(mergeArgs?.[1]).toBe('--pages');
+      expect(mergeArgs?.[2]).toMatch(/file-0[\\\\/]input-/u);
+      expect(mergeArgs?.[3]).toMatch(/file-1[\\\\/]input-/u);
+      expect(mergeArgs?.[4]).toBe('--');
+      expect(mergeArgs?.[5]).toContain('merged.pdf');
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(1);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.PREVIEW)).toHaveLength(1);
+      expect(fixture.state.outputs.find((output) => output.role === FileRole.OUTPUT)?.pageCount).toBe(2);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally { await fixture.cleanup(); }
+  });
+
+  it('reorders, deletes, and rotates PDF pages, then persists a verified output and cleans workDir', async () => {
+    const pdf = Buffer.from('%PDF-1.7\nfixture\n');
+    const executor = vi.fn<PdfCompressExecutor>(async (command, args = []) => {
+      if (command !== 'qpdf') throw new Error(`unexpected engine: ${command}`);
+      if (args[0] === '--check') return { stdout: '', stderr: '', exitCode: 0, signal: null };
+      if (args[0] === '--show-npages') {
+        const output = args[1] ?? '';
+        return { stdout: output.includes('.reordered-source') || output.endsWith('laporan-reordered.pdf') ? '2\n' : '3\n', stderr: '', exitCode: 0, signal: null };
+      }
+      if (args[1] === '--pages' || args.some((arg) => arg.startsWith('--rotate='))) {
+        const output = args.at(-1);
+        if (output !== undefined) await writeFile(output, pdf);
+        return { stdout: '', stderr: '', exitCode: 0, signal: null };
+      }
+      throw new Error('unexpected qpdf arguments');
+    });
+    const fixture = await makeFixture(createQpdfPdfReorderAdapter(executor), {
+      operation: 'pdf.reorder', fixtureBytes: pdf, originalName: 'laporan.pdf', mime: 'application/pdf'
+    });
+    fixture.state.job.options = { pages: [{ page: 3, rotation: 90 }, { page: 1, rotation: 0 }] };
+    fixture.dependencies.pdfExecutor = executor;
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'pdf.reorder' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(1);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.PREVIEW)).toHaveLength(1);
+      expect(fixture.state.outputs.find((output) => output.role === FileRole.OUTPUT)).toMatchObject({ mime: 'application/pdf', pageCount: 2 });
+      expect(executor.mock.calls.some(([, args]) => args?.includes('3,1'))).toBe(true);
+      expect(executor.mock.calls.some(([, args]) => args?.includes('--rotate=+90:1'))).toBe(true);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally { await fixture.cleanup(); }
+  });
+
+  it('renders PDF pages to ordered ZIP and persists each image preview', async () => {
+    const pdf = Buffer.from('%PDF-1.7\nfixture\n');
+    const executor = vi.fn<PdfCompressExecutor>(async (command, args = []) => {
+      if (command === 'qpdf' && args[0] === '--check') return { stdout: '', stderr: '', exitCode: 0, signal: null };
+      if (command === 'qpdf' && args[0] === '--show-npages') return { stdout: '3\n', stderr: '', exitCode: 0, signal: null };
+      if (command === 'pdftoppm') {
+        const prefix = args.at(-1) as string;
+        const page = Number(args[args.indexOf('-f') + 1]);
+        await sharp({ create: { width: 2, height: 2, channels: 4, background: { r: page * 20, g: 100, b: 160, alpha: 1 } } }).png().toFile(`${prefix}-${page}.png`);
+        return { stdout: '', stderr: '', exitCode: 0, signal: null };
+      }
+      throw new Error('unexpected engine arguments');
+    });
+    const fixture = await makeFixture(createPopplerPdfToImagesAdapter(executor), {
+      operation: 'pdf.to_images', fixtureBytes: pdf, originalName: 'laporan.pdf', mime: 'application/pdf'
+    });
+    fixture.state.job.options = { format: 'png', dpi: 72, ranges: '3,1' };
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'pdf.to_images' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      const outputs = fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT);
+      const previews = fixture.state.outputs.filter((output) => output.role === FileRole.PREVIEW);
+      expect(outputs).toHaveLength(1);
+      expect(outputs[0]).toMatchObject({ mime: 'application/zip', originalName: 'laporan-images.zip' });
+      expect(previews).toHaveLength(2);
+      expect(previews.map((output) => output.originalName)).toEqual(['laporan-001.png', 'laporan-002.png']);
+      expect(await Promise.all(previews.map((output) => fixture.storage.exists(String(output.storageKey))))).toEqual([true, true]);
+      expect(executor.mock.calls.filter(([command]) => command === 'pdftoppm').map(([, args]) => args?.[args.indexOf('-f') + 1])).toEqual(['1', '3']);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally { await fixture.cleanup(); }
+  });
+});

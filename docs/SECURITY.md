@@ -20,7 +20,7 @@ Aktor: penyerang anonim di internet, file berbahaya yang diunggah (juga oleh own
 1. **Jaringan:** letakkan di balik Tailscale atau Cloudflare Access bila memungkinkan; alternatif IP allowlist di Caddy.
 2. **Login:** argon2id, rate limit (5 gagal/15 menit per IP & akun), respons seragam, log `AuditEvent`.
 3. **Sesi:** token acak 32 byte, cookie `HttpOnly; Secure; SameSite=Lax`, kedaluwarsa 7 hari (sliding opsional), DB menyimpan hash.
-4. **CSRF:** token + cek `Origin` untuk semua mutasi.
+4. **CSRF:** token HMAC-SHA-256 yang diturunkan dari token sesi dengan `SESSION_SECRET`, atau `Origin` yang cocok dengan `APP_DOMAIN`, untuk semua mutasi.
 5. **Opsional M4:** TOTP 2FA.
 
 ### 2.2 Upload dan validasi

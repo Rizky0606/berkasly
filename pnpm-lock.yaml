@@ -233,6 +233,9 @@ importers:
 
   packages/core:
     dependencies:
+      ioredis:
+        specifier: 5.8.2
+        version: 5.8.2
       pino:
         specifier: 10.4.0
         version: 10.4.0
@@ -1355,6 +1358,7 @@ packages:
   brace-expansion@5.1.6:
     resolution: {integrity: sha512-5lEFQ+l0ycwynRkc7f9Cny32Pe2tmBvE2G7qtlXR+bFo270j9N0v5pUDuJQDzbzFPwVjEEijs70FMeAnv4bsSw==}
     engines: {node: 20 || >=22}
+
 
   c12@3.3.4:
     resolution: {integrity: sha512-cM0ApFQSBXuourJejzwv/AuPRvAxordTyParRVcHjjtXirtkzM0uK2L9TTn9s0cXZbG7E55jCivRQzoxYmRAlA==}

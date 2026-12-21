@@ -13,9 +13,11 @@ export const ErrorCode = {
   OUTPUT_INVALID: 'OUTPUT_INVALID',
   CANCELLED: 'CANCELLED',
   NOT_FOUND: 'NOT_FOUND',
+  CONFLICT: 'CONFLICT',
   UNAUTHORIZED: 'UNAUTHORIZED',
   FORBIDDEN: 'FORBIDDEN',
   RATE_LIMITED: 'RATE_LIMITED',
+  INSUFFICIENT_STORAGE: 'INSUFFICIENT_STORAGE',
   VALIDATION_FAILED: 'VALIDATION_FAILED',
   INTERNAL: 'INTERNAL'
 } as const;
@@ -48,7 +50,12 @@ export class AppError extends Error {
 }
 
 export function isAppError(error: unknown): error is AppError {
-  return error instanceof AppError;
+  if (error instanceof AppError) return true;
+  if (typeof error !== 'object' || error === null) return false;
+  const candidate = error as { code?: unknown; message?: unknown };
+  return typeof candidate.message === 'string'
+    && typeof candidate.code === 'string'
+    && Object.values(ErrorCode).includes(candidate.code as ErrorCode);
 }
 
 export function toAppError(error: unknown): AppError {

@@ -46,71 +46,71 @@ Cara membaca:
 - [x] Test integrasi dasar (create/read Job & StoredFile).
 
 ### M0-04 Docker Compose & image ARM64 (M)
-- [ ] `docker compose up -d` menjalankan caddy, web, worker, postgres, redis, gotenberg; semua `healthy`.
-- [ ] Image dibangun dan jalan di `linux/arm64` (diuji di VPS Oracle, bukan hanya lokal).
-- [ ] Image worker menyertakan `gs`, `qpdf`, `pdftoppm`, `pdfinfo`, `heif-convert`, font umum; versi tercatat via `check-arm64.sh`.
-- [ ] Hanya Caddy yang mem-publish port; postgres/redis/gotenberg tidak terjangkau dari luar (diverifikasi `ss -tlnp`).
-- [ ] `mem_limit`/`cpus` per service; container non-root, `cap_drop: ALL`, `no-new-privileges` (S-09).
-- [ ] `nproc` dan `free -h` VPS dicatat di `DEPLOYMENT.md`.
+- [x] `docker compose up -d` menjalankan caddy, web, worker, postgres, redis, gotenberg; semua `healthy` pada smoke test VPS (Caddy diuji dengan mapping sementara `8080:80`/`8443:443` karena nginx host memakai 80/443).
+- [x] Image dibangun dan jalan di `linux/arm64` (diuji di VPS Oracle).
+- [x] Image worker menyertakan `gs`, `qpdf`, `pdftoppm`, `pdfinfo`, `heif-convert`, font umum; versi tercatat via `check-arm64.sh`.
+- [x] Hanya Caddy yang mem-publish port; postgres/redis/gotenberg tidak terjangkau dari luar (diverifikasi `ss -tlnp`).
+- [x] `mem_limit`/`cpus` per service; container non-root, `cap_drop: ALL`, `no-new-privileges` (S-09).
+- [x] `nproc` dan `free -h` VPS dicatat di `DEPLOYMENT.md`.
 
 ### M0-05 Autentikasi owner (M)
-- [ ] `POST /api/auth/login|logout`, `GET /api/auth/me` sesuai `API.md`.
-- [ ] Password argon2id; token sesi acak, DB menyimpan hash; cookie `HttpOnly; Secure; SameSite=Lax`.
-- [ ] Rate limit 5 gagal/15 menit per IP dan akun → 429; respons gagal seragam.
-- [ ] CSRF (token atau `Origin`) pada semua mutasi; `AuditEvent` untuk login sukses/gagal.
-- [ ] Halaman login + guard di middleware; test: akses tanpa sesi → 401/redirect.
+- [x] `POST /api/auth/login|logout`, `GET /api/auth/me` sesuai `API.md`.
+- [x] Password argon2id; token sesi acak, DB menyimpan hash; cookie `HttpOnly; Secure; SameSite=Lax`.
+- [x] Rate limit 5 gagal/15 menit per IP dan akun → 429; respons gagal seragam.
+- [x] CSRF (token atau `Origin`) pada semua mutasi; `AuditEvent` untuk login sukses/gagal.
+- [x] Halaman login + guard di middleware; test: akses tanpa sesi → 401/redirect.
 
 ### M0-06 StorageDriver lokal (M)
-- [ ] Interface dan implementasi lokal sesuai `CODE_STRUCTURE.md` §2.3.
-- [ ] Menolak `..`, path absolut, dan symlink keluar root (unit test dengan input berbahaya, S-04).
-- [ ] `put` menghitung SHA-256 dan menghentikan stream saat melebihi `maxBytes`.
-- [ ] Mendukung baca dengan `Range`.
+- [x] Interface dan implementasi lokal sesuai `CODE_STRUCTURE.md` §2.3.
+- [x] Menolak `..`, path absolut, dan symlink keluar root (unit test dengan input berbahaya, S-04).
+- [x] `put` menghitung SHA-256 dan menghentikan stream saat melebihi `maxBytes`.
+- [x] Mendukung baca dengan `Range`.
 
 ### M0-07 `safeExec` (S)
-- [ ] `execFile`/`spawn` tanpa shell; argumen array; timeout; batas stdout/stderr (S-01).
-- [ ] Timeout/abort membunuh seluruh grup proses; tidak ada proses yatim (test).
-- [ ] Output engine mentah tidak pernah masuk pesan ke pengguna.
+- [x] `execFile`/`spawn` tanpa shell; argumen array; timeout; batas stdout/stderr (S-01).
+- [x] Timeout/abort membunuh seluruh grup proses; tidak ada proses yatim (test).
+- [x] Output engine mentah tidak pernah masuk pesan ke pengguna.
 
 ### M0-08 Deteksi magic bytes & allowlist (M)
-- [ ] Deteksi: PDF, JPEG, PNG, WEBP, HEIC/HEIF, ZIP, DOCX/XLSX/PPTX (ZIP + isi `[Content_Types].xml`), TXT (UTF-8 valid).
-- [ ] Allowlist per operasi; mismatch → `TYPE_MISMATCH`/`UNSUPPORTED_TYPE`.
-- [ ] Test dengan fixture berbahaya (ekstensi menipu, EXE bernama `.pdf`).
-- [ ] File 0 byte ditolak dengan pesan jelas.
+- [x] Deteksi: PDF, JPEG, PNG, WEBP, HEIC/HEIF, ZIP, DOCX/XLSX/PPTX (ZIP + isi `[Content_Types].xml`), TXT (UTF-8 valid).
+- [x] Allowlist per operasi; mismatch → `TYPE_MISMATCH`/`UNSUPPORTED_TYPE`.
+- [x] Test dengan fixture berbahaya (ekstensi menipu, EXE bernama `.pdf`).
+- [x] File 0 byte ditolak dengan pesan jelas.
 
 ### M0-09 Upload streaming API + Dropzone (M)
-- [ ] `POST /api/files` memakai busboy; batas ukuran/jumlah ditegakkan saat streaming (A-05).
-- [ ] Menyimpan `StoredFile(ORIGINAL)` dengan `expiresAt`; respons `FileDto`.
-- [ ] UI: Dropzone (drag-drop + keyboard), progress per file, hapus file, validasi klien.
-- [ ] Kasus: nama Unicode/300 karakter, koneksi putus saat upload (file parsial dibersihkan).
-- [ ] Klien mengunggah per file sehingga batas body Caddy cukup `MAX_UPLOAD_MB` + margin.
+- [x] `POST /api/files` memakai busboy; batas ukuran/jumlah ditegakkan saat streaming (A-05).
+- [x] Menyimpan `StoredFile(ORIGINAL)` dengan `expiresAt`; respons `FileDto`.
+- [x] UI: Dropzone (drag-drop + keyboard), progress per file, hapus file, validasi klien.
+- [x] Kasus: nama Unicode/300 karakter, koneksi putus saat upload (file parsial dibersihkan).
+- [x] Klien mengunggah per file sehingga batas body Caddy cukup `MAX_UPLOAD_MB` + margin.
 
 ### M0-10 Job service & antrean (M)
-- [ ] Create/cancel/get/list job; antrean BullMQ `heavy` dan `light`.
-- [ ] State machine sesuai `ARCHITECTURE.md` §5; transisi ilegal ditolak (unit test).
-- [ ] Rekonsiliasi saat worker start: job `QUEUED` tanpa job BullMQ diantri ulang; `RUNNING` basi → `FAILED(TIMEOUT)`.
-- [ ] Operasi `noop.copy` (hanya `NODE_ENV != production`) untuk menguji pipeline.
+- [x] Create/cancel/get/list job; antrean BullMQ `heavy` dan `light`.
+- [x] State machine sesuai `ARCHITECTURE.md` §5; transisi ilegal ditolak (unit test).
+- [x] Rekonsiliasi saat worker start: job `QUEUED` tanpa job BullMQ diantri ulang; `RUNNING` basi → `FAILED(TIMEOUT)` (ambang 30 menit).
+- [x] Operasi `noop.copy` (hanya `NODE_ENV != production`) terdaftar untuk menguji kontrak pipeline; pemrosesan output termasuk M0-11.
 
 ### M0-11 Worker pipeline (M)
-- [ ] Alur `ARCHITECTURE.md`/`CODE_STRUCTURE.md` §2.4: workDir per job, adapter via registry, verifikasi, simpan output.
-- [ ] `finally` selalu menghapus workDir (sukses, gagal, batal) — test untuk ketiga kasus (P-02).
-- [ ] Semaphore `HEAVY_SLOTS` dan `AbortSignal` berfungsi (test concurrency 1).
-- [ ] Error dipetakan ke `AppError`; pesan pengguna aman (tanpa path/stack).
+- [x] Alur `ARCHITECTURE.md`/`CODE_STRUCTURE.md` §2.4: workDir per job, adapter via registry, verifikasi, simpan output.
+- [x] `finally` selalu menghapus workDir (sukses, gagal, batal) — test untuk ketiga kasus (P-02).
+- [x] Semaphore `HEAVY_SLOTS` dan `AbortSignal` berfungsi (test concurrency 1).
+- [x] Error dipetakan ke `AppError`; pesan pengguna aman (tanpa path/stack).
 
 ### M0-12 Cleanup retensi (M)
-- [ ] Cron tiap 10 menit: hapus file kedaluwarsa non-pinned, artefak job gagal > 1 jam, workDir yatim > 1 jam.
-- [ ] File yang masih direferensikan job aktif tidak terhapus.
-- [ ] Gagal hapus fisik → baris tetap (`deletedAt`) dan dicoba ulang.
-- [ ] Test integrasi: setelah siklus, storage dan DB konsisten; metrik jumlah/volume terhapus di-log.
+- [x] Cron tiap 10 menit: hapus file kedaluwarsa non-pinned, artefak job gagal > 1 jam, workDir yatim > 1 jam.
+- [x] File yang masih direferensikan job aktif tidak terhapus.
+- [x] Gagal hapus fisik → baris tetap (`deletedAt`) dan dicoba ulang.
+- [x] Test integrasi: setelah siklus, storage dan DB konsisten; metrik jumlah/volume terhapus di-log.
 
 ### M0-13 Health & logging operasional (S)
-- [ ] `GET /api/health` ringan; `/api/health/deep` (DB, Redis, Gotenberg, ruang disk) hanya internal/terautentikasi.
-- [ ] Healthcheck Compose memakai endpoint tersebut.
-- [ ] Penolakan upload baru (`INSUFFICIENT_STORAGE`) saat sisa disk < ambang.
+- [x] `GET /api/health` ringan; `/api/health/deep` (DB, Redis, Gotenberg, ruang disk) hanya internal/terautentikasi.
+- [x] Healthcheck Compose memakai endpoint tersebut.
+- [x] Penolakan upload baru (`INSUFFICIENT_STORAGE`) saat sisa disk < ambang.
 
 ### M0-14 App shell UI (S)
-- [ ] Layout (nav, kategori, tema terang/gelap), beranda dengan katalog kosong/placeholder.
-- [ ] State loading/kosong/error untuk layout utama (U-02); `messages/id.ts` dibuat.
-- [ ] Responsif di lebar 360 px; navigasi keyboard.
+- [x] Layout (nav, kategori, tema terang/gelap), beranda dengan katalog kosong/placeholder.
+- [x] State loading/kosong/error untuk layout utama (U-02); `messages/id.ts` dibuat.
+- [x] Responsif di lebar 360 px; navigasi keyboard.
 
 ---
 
@@ -119,57 +119,57 @@ Cara membaca:
 **Tujuan:** alur utama end-to-end. **Exit:** DOCX 10 halaman → PDF ≤ 30 detik di VPS, preview + download berfungsi, test hijau, RAM tidak melewati batas container.
 
 ### M1-01 Adapter `doc.to_pdf` untuk DOCX via Gotenberg (M)
-- [ ] Client Gotenberg dengan timeout, retry terbatas (P-08), dan semaphore heavy.
-- [ ] Input DOCX valid → PDF valid (verifikasi P-03: `qpdf --check`, ≥ 1 halaman).
-- [ ] DOCX terproteksi → `PASSWORD_PROTECTED`; rusak → `CORRUPT_FILE`; Gotenberg mati → `ENGINE_UNAVAILABLE` setelah retry.
-- [ ] Unit + integration test dengan fixture nyata.
+- [x] Client Gotenberg dengan timeout, retry terbatas (P-08), dan semaphore heavy.
+- [x] Input DOCX valid → PDF valid (verifikasi P-03: `qpdf --check`, ≥ 1 halaman).
+- [x] DOCX terproteksi → `PASSWORD_PROTECTED`; rusak → `CORRUPT_FILE`; Gotenberg mati → `ENGINE_UNAVAILABLE` setelah retry.
+- [x] Unit + integration test dengan fixture nyata.
 
 ### M1-02 Dukungan XLSX, PPTX, TXT (M)
-- [ ] XLSX dan PPTX → PDF; peringatan `FIDELITY_MAY_DIFFER` untuk sheet sangat lebar.
-- [ ] TXT → PDF (Unicode/emoji tidak merusak; baris panjang dibungkus). Jika Gotenberg tidak menerima `.txt`, gunakan jalur HTML Chromium (JavaScript nonaktif).
-- [ ] Daftar ekstensi yang diterima diverifikasi terhadap versi Gotenberg yang dipakai dan dicatat di `PROCESSING_ENGINES.md`.
+- [x] XLSX dan PPTX → PDF; peringatan `FIDELITY_MAY_DIFFER` untuk sheet sangat lebar.
+- [x] TXT → PDF (Unicode/emoji tidak merusak; baris panjang dibungkus). Jika Gotenberg tidak menerima `.txt`, gunakan jalur HTML Chromium (JavaScript nonaktif).
+- [x] Daftar ekstensi yang diterima diverifikasi terhadap versi Gotenberg yang dipakai dan dicatat di `PROCESSING_ENGINES.md`.
 
 ### M1-03 Verifikasi PDF & thumbnail (S)
-- [ ] Modul `verify/pdf.ts` (qpdf check + jumlah halaman + ukuran > 0).
-- [ ] Thumbnail halaman 1 (`pdftoppm -r 60`) disimpan sebagai `PREVIEW`.
-- [ ] Output yang tidak lolos → `OUTPUT_INVALID`, job `FAILED`.
+- [x] Modul `verify/pdf.ts` menjalankan `qpdf --check` dan `qpdf --show-npages`, menolak file non-regular/kosong, serta menegakkan `MAX_PDF_PAGES`.
+- [x] Thumbnail halaman 1 (`pdftoppm -r 60 -f 1 -l 1 -singlefile -png`) disimpan sebagai `StoredFile(PREVIEW)` setelah verifikasi PNG.
+- [x] Kegagalan verifikasi PDF atau pembuatan thumbnail dipetakan ke `OUTPUT_INVALID`, job `FAILED`, dan workDir dibersihkan.
 
 ### M1-04 Katalog & `ToolPage` generik (M)
-- [ ] `catalog.ts` + `GET /api/tools`; halaman `/tools/[slug]` digerakkan katalog (U-01).
-- [ ] Tool: `word-to-pdf`, `excel-to-pdf`, `powerpoint-to-pdf`, `text-to-pdf`.
-- [ ] `OptionsForm` dari JSON Schema/Zod; batasan format dan ukuran terlihat sebelum proses (U-03).
-- [ ] Beranda menampilkan tool dengan pencarian sederhana.
+- [x] `catalog.ts` + `GET /api/tools`; halaman `/tools/[slug]` digerakkan katalog (U-01).
+- [x] Tool: `word-to-pdf`, `excel-to-pdf`, `powerpoint-to-pdf`, `text-to-pdf`.
+- [x] `OptionsForm` dirender dari JSON Schema serializable katalog; batasan format dan ukuran terlihat sebelum proses (U-03).
+- [x] Beranda menampilkan tool dengan pencarian sederhana.
 
 ### M1-05 Result workspace `/jobs/[id]` (M)
-- [ ] Polling status (1,5 dtk, backoff ke 5 dtk) dengan tahap: Memvalidasi → Memproses → Memeriksa hasil → Membuat preview.
-- [ ] Menampilkan peringatan, ringkasan ukuran (awal → akhir), durasi.
-- [ ] Gagal: pesan aman + saran; tombol Batalkan saat berjalan.
-- [ ] `role="status"`/`aria-live`; state loading/error/sukses.
+- [x] Polling status (1,5 dtk, backoff ke 5 dtk) dengan tahap: Memvalidasi → Memproses → Memeriksa hasil → Membuat preview.
+- [x] Menampilkan peringatan, ringkasan ukuran (awal → akhir), durasi.
+- [x] Gagal: pesan aman + saran; tombol Batalkan saat berjalan.
+- [x] `role="status"`/`aria-live`; state loading/error/sukses.
 
 ### M1-06 `PdfViewer` (PDF.js) (M)
-- [ ] Navigasi halaman, zoom, thumbnail strip; lazy render.
-- [ ] Berjalan dengan `isEvalSupported: false`; tidak mengeksekusi skrip PDF.
-- [ ] Dokumen 100 halaman tetap responsif di mobile (batas halaman yang dimuat).
+- [x] Navigasi halaman, zoom, thumbnail strip; lazy render.
+- [x] Berjalan dengan `isEvalSupported: false`; tidak mengeksekusi skrip PDF.
+- [x] Dokumen 100 halaman tetap responsif di mobile (batas halaman yang dimuat).
 
 ### M1-07 Endpoint download & preview (M)
-- [ ] `GET /api/files/:id/download|preview` terautentikasi, streaming, dukung `Range`.
-- [ ] Header: `nosniff`, `Content-Disposition` (nama aman, UTF-8), CSP sandbox untuk preview (S-05).
-- [ ] File orang lain/kedaluwarsa/dihapus → 404; test keamanan di `TESTING.md` §4.
+- [x] `GET /api/files/:id/download|preview` terautentikasi, streaming, dukung `Range`.
+- [x] Header: `nosniff`, `Content-Disposition` (nama aman, UTF-8), CSP sandbox untuk preview (S-05).
+- [x] File orang lain/kedaluwarsa/dihapus → 404; test keamanan di `TESTING.md` §4.
 
 ### M1-08 Multi-file dalam satu job + ZIP semua hasil (M)
-- [ ] Operasi per-file memproses N input berurutan → N output; kegagalan satu file menjadi peringatan `FILE_FAILED` (nama + kode), job `FAILED` hanya bila semua gagal (P-13).
-- [ ] `GET /api/jobs/:id/archive` men-stream ZIP semua output dengan nama unik.
-- [ ] UI: daftar hasil per file dengan status masing-masing.
+- [x] Operasi per-file memproses N input berurutan → N output; kegagalan satu file menjadi peringatan `FILE_FAILED` (nama + kode), job `FAILED` hanya bila semua gagal (P-13).
+- [x] `GET /api/jobs/:id/archive` men-stream ZIP semua output dengan nama unik.
+- [x] UI: daftar hasil per file dengan status masing-masing.
 
 ### M1-09 Font & baseline fidelity (S)
-- [ ] Font umum terpasang (Carlito, Liberation, DejaVu); mekanisme menambah font kustom lewat volume terdokumentasi.
-- [ ] Fixture DOCX ber-font Calibri/Arial/Times menghasilkan PDF dengan font tertanam/subtitusi metrik-kompatibel.
-- [ ] Baseline benchmark durasi/RAM DOCX 1, 10, 50 halaman dicatat di `docs/bench/`.
+- [x] Font umum terpasang (Carlito, Liberation, DejaVu); mekanisme menambah font kustom lewat volume terdokumentasi.
+- [x] Fixture DOCX ber-font Calibri/Arial/Times menghasilkan PDF dengan font tertanam/subtitusi metrik-kompatibel.
+- [x] Baseline benchmark durasi/RAM DOCX 1, 10, 50 halaman dicatat di `docs/bench/`.
 
 ### M1-10 Kasus tepi & pesan error (S)
-- [ ] File 0 byte, nama sangat panjang/Unicode, timeout, cancel saat RUNNING — semua berakhir bersih (workDir kosong, proses mati).
-- [ ] Semua kode error punya pesan Indonesia di `messages/id.ts`.
-- [ ] Test regresi untuk setiap bug yang ditemukan.
+- [x] File 0 byte, nama sangat panjang/Unicode, timeout, cancel saat RUNNING — semua berakhir bersih (workDir kosong, proses mati).
+- [x] Semua kode error punya pesan Indonesia di `messages/id.ts`.
+- [x] Test regresi untuk setiap bug yang ditemukan.
 
 ---
 
@@ -178,49 +178,49 @@ Cara membaca:
 **Tujuan:** pengolahan gambar lengkap dengan perbandingan visual. **Exit:** semua tool gambar lolos corpus; 12 MP → WEBP ≤ 5 detik; RAM stabil pada batch 10 gambar.
 
 ### M2-01 `image.convert` (M)
-- [ ] JPEG/PNG/WEBP ↔ satu sama lain; kualitas opsional.
-- [ ] Rotasi EXIF diterapkan; PNG transparan ke JPEG memakai latar putih dan memberi peringatan.
-- [ ] Gambar > `MAX_IMAGE_MEGAPIXELS` → `IMAGE_TOO_LARGE`; GIF animasi ditolak jelas (atau hanya frame pertama dengan peringatan — putuskan, catat).
-- [ ] Verifikasi `verify/image.ts` (metadata terbaca, dimensi > 0, format sesuai).
+- [x] JPEG/PNG/WEBP ↔ satu sama lain; kualitas opsional.
+- [x] Rotasi EXIF diterapkan; PNG transparan ke JPEG memakai latar putih dan memberi peringatan.
+- [x] Gambar > `MAX_IMAGE_MEGAPIXELS` → `IMAGE_TOO_LARGE`; GIF animasi ditolak jelas (atau hanya frame pertama dengan peringatan — putuskan, catat).
+- [x] Verifikasi `verify/image.ts` (metadata terbaca, dimensi > 0, format sesuai).
 
 ### M2-02 `image.resize` (M)
-- [ ] Mode dimensi (px) dan persentase; opsi pertahankan rasio; `fit` inside/cover.
-- [ ] Tidak pernah memperbesar melebihi batas piksel; peringatan bila upscale.
-- [ ] UI: input dimensi dengan pratinjau ukuran hasil.
+- [x] Mode dimensi (px) dan persentase; opsi pertahankan rasio; `fit` inside/cover.
+- [x] Tidak pernah memperbesar melebihi batas piksel; peringatan bila upscale.
+- [x] UI: input dimensi dengan pratinjau ukuran hasil.
 
 ### M2-03 `image.compress` + ringkasan ukuran (M)
-- [ ] Opsi kualitas (JPEG mozjpeg, WEBP, PNG palet/lossless) dan format keluaran.
-- [ ] `SizeSummary` menampilkan awal → akhir, persen penghematan.
-- [ ] Bila hasil ≥ asli → kembalikan asli + `NO_SIZE_REDUCTION` (P-09).
+- [x] Opsi kualitas (JPEG mozjpeg, WEBP, PNG palet/lossless) dan format keluaran.
+- [x] `SizeSummary` menampilkan awal → akhir, persen penghematan.
+- [x] Bila hasil ≥ asli → kembalikan asli + `NO_SIZE_REDUCTION` (P-09).
 
 ### M2-04 `ImageViewer` & `BeforeAfterSlider` (M)
-- [ ] Zoom/pan (mouse dan sentuh); slider dapat dioperasikan keyboard (panah), label "Asli"/"Hasil".
-- [ ] Menampilkan dimensi dan format kedua versi; alternatif teks tersedia.
-- [ ] Gambar besar dimuat sebagai preview ter-downscale, bukan file penuh.
+- [x] Zoom/pan (mouse dan sentuh); slider dapat dioperasikan keyboard (panah), label "Asli"/"Hasil".
+- [x] Menampilkan dimensi dan format kedua versi; alternatif teks tersedia.
+- [x] Gambar besar dimuat sebagai preview ter-downscale, bukan file penuh.
 
 ### M2-05 `image.strip_metadata` (S)
-- [ ] EXIF/GPS/IPTC dibuang; rotasi EXIF diterapkan sebelum dibuang (P-12).
-- [ ] Test: `exiftool`/pembaca metadata pada output tidak menemukan GPS.
-- [ ] Format yang tidak bisa dibersihkan → peringatan `METADATA_NOT_REMOVED`.
+- [x] EXIF/GPS/IPTC dibuang; rotasi EXIF diterapkan sebelum dibuang (P-12).
+- [x] Test: `exiftool`/pembaca metadata pada output tidak menemukan GPS.
+- [x] Format yang tidak bisa dibersihkan → peringatan `METADATA_NOT_REMOVED`.
 
 ### M2-06 HEIC → JPG/WEBP via libheif (M)
-- [ ] `heif-convert` dipanggil lewat `safeExec`; hasil sementara dilanjutkan ke Sharp.
-- [ ] Orientasi benar; foto iPhone nyata (fixture) menghasilkan JPG valid.
-- [ ] Berjalan di ARM64 (diuji di VPS); jika HEIC tidak tersedia, tool disembunyikan dari katalog dengan alasan jelas.
+- [x] `heif-convert` dipanggil lewat `safeExec`; hasil sementara dilanjutkan ke Sharp.
+- [x] Orientasi benar; sample publik foto iPhone 12 mini nyata (bukan fixture repository) menghasilkan JPG dan WEBP valid berukuran 3024×4032; input tetap tidak berubah dan temporary `heif-convert` bersih.
+- [x] Berjalan di ARM64 (diuji di VPS); `heif-convert` 1.15.1 tersedia dan smoke API/queue/worker lulus.
 
 ### M2-07 `image.to_pdf` (M)
-- [ ] ADR di `DECISIONS.md`: `pdf-lib` vs alternatif (kualitas, memori, ukuran).
-- [ ] Satu atau banyak gambar → PDF, satu halaman per gambar, urutan sesuai pilihan pengguna.
-- [ ] Opsi ukuran halaman (A4/Letter/sesuai gambar) dan margin; verifikasi PDF.
+- [x] ADR di `DECISIONS.md`: `pdf-lib` vs alternatif (kualitas, memori, ukuran).
+- [x] Satu atau banyak gambar → PDF, satu halaman per gambar, urutan sesuai pilihan pengguna.
+- [x] Opsi ukuran halaman (A4/Letter/sesuai gambar) dan margin; verifikasi PDF.
 
 ### M2-08 Batch & tuning memori (S)
-- [ ] Batch 10 gambar 12 MP selesai tanpa melewati `mem_limit` worker.
-- [ ] `sharp.concurrency`/`cache` disetel dari benchmark dan dicatat.
-- [ ] Progress per file pada batch.
+- [x] Batch 10 gambar 12 MP selesai dalam 36 detik dengan 10/10 output; Docker cgroup `memory.max` 3,221,225,472 byte, sampled peak 924,897,280 byte, `memory.peak` 948,649,984 byte, dan `OOMKilled=false`.
+- [x] `sharp.concurrency`/`cache` dikonfigurasi eksplisit (`SHARP_CONCURRENCY=2`, `SHARP_CACHE_MEMORY_MB=100`) dengan default aman worker 3 GB dan didokumentasikan.
+- [x] Progress per file pada batch disimpan di `Job.metrics.fileProgress` dan ditampilkan di workspace.
 
 ### M2-09 Benchmark gambar (S)
-- [ ] `tools/bench` mencakup semua operasi gambar; hasil di `docs/bench/`.
-- [ ] Baseline `baseline.json` diperbarui.
+- [x] `tools/bench` mencakup semua operasi gambar; hasil di `docs/bench/`.
+- [x] Baseline `baseline.json` diperbarui melalui `pnpm bench:image` pada 2026-12-20; HEIC tetap dicatat `not measured` karena native decoder tidak tersedia di lingkungan ini.
 
 ---
 
@@ -229,62 +229,64 @@ Cara membaca:
 **Tujuan:** cakupan MVP lengkap. **Exit:** semua fitur MVP di `PRD.md` §3 berfungsi; kompres PDF 20 MB ≤ 60 detik; kompres-ke-ukuran-target teruji untuk target mudah/sulit/mustahil.
 
 ### M3-01 `pdf.compress` (Ghostscript) (M)
-- [ ] Preset Extreme/Recommended/High dan Custom (dpi 50–300) sesuai `PROCESSING_ENGINES.md` §3.3.
-- [ ] Hasil ≥ asli → kembalikan asli + `NO_SIZE_REDUCTION`; jumlah halaman output = input.
-- [ ] PDF terenkripsi → `PASSWORD_PROTECTED`; timeout 180 dtk menghentikan proses bersih.
-- [ ] UI: pilihan preset dengan deskripsi dampak kualitas; ringkasan ukuran.
+- [x] Preset Extreme/Recommended/High dan Custom (dpi 50–300) sesuai `PROCESSING_ENGINES.md` §3.3.
+- [x] Hasil ≥ asli → kembalikan asli + `NO_SIZE_REDUCTION`; jumlah halaman output = input.
+- [x] PDF terenkripsi → `PASSWORD_PROTECTED`; timeout 180 dtk menghentikan proses bersih.
+- [x] UI: pilihan preset dengan deskripsi dampak kualitas; ringkasan ukuran.
 
 ### M3-02 `compress.target_size` untuk gambar (M)
-- [ ] Algoritma §4 `PROCESSING_ENGINES.md` (binary search kualitas → kecilkan dimensi), maks 8 iterasi.
-- [ ] Target tercapai → hasil dengan kualitas tertinggi yang memenuhi target.
-- [ ] Target mustahil → hasil terkecil + `TARGET_NOT_REACHED` dengan ukuran akhir.
-- [ ] PNG: saran konversi ke WEBP/JPG di UI; unit test dengan adapter palsu + fixture nyata.
+- [x] Algoritma §4 `PROCESSING_ENGINES.md` (binary search kualitas → kecilkan dimensi), maks 8 iterasi.
+- [x] Target tercapai → hasil dengan kualitas tertinggi yang memenuhi target.
+- [x] Target mustahil → hasil terkecil + `TARGET_NOT_REACHED` dengan ukuran akhir.
+- [x] PNG: saran konversi ke WEBP/JPG di UI; unit test dengan adapter palsu + fixture nyata.
 
 ### M3-03 `compress.target_size` untuk PDF (M)
-- [ ] Urutan preset → Custom dpi turun; berhenti di hasil pertama yang memenuhi.
-- [ ] Peringatan `TARGET_NOT_REACHED` bila tidak mungkin (mis. PDF teks vektor).
-- [ ] `metrics.attempts/strategy` ditampilkan ringkas di UI.
-- [ ] Preset tombol cepat target: 100 KB, 200 KB, 500 KB, 1 MB, 2 MB, kustom.
+- [x] Urutan preset → Custom dpi turun; berhenti di hasil pertama yang memenuhi.
+- [x] Peringatan `TARGET_NOT_REACHED` bila tidak mungkin (mis. PDF teks vektor).
+- [x] `metrics.attempts/strategy` ditampilkan ringkas di UI.
+- [x] Preset tombol cepat target: 100 KB, 200 KB, 500 KB, 1 MB, 2 MB, kustom.
 
 ### M3-04 `pdf.merge` + pengurutan file (M)
-- [ ] 2–10 PDF digabung sesuai urutan pengguna; urutan dapat diubah (drag/tombol naik-turun).
-- [ ] PDF rusak/terproteksi dalam daftar → pesan menyebut file mana.
-- [ ] Jumlah halaman total ≤ `MAX_PDF_PAGES`; verifikasi jumlah halaman = jumlah input.
+- [x] 2–10 PDF digabung sesuai urutan pengguna; urutan dapat diubah (drag/tombol naik-turun).
+- [x] PDF rusak/terproteksi dalam daftar → pesan menyebut file mana.
+- [x] Jumlah halaman total ≤ `MAX_PDF_PAGES`; verifikasi jumlah halaman = jumlah input.
 
 ### M3-05 `pdf.split` (M)
-- [ ] Mode: rentang (`1-3,7`), setiap N halaman, setiap halaman.
-- [ ] Validasi rentang di aplikasi (angka positif, ≤ halaman) sebelum QPDF; input tak valid → `VALIDATION_FAILED`.
-- [ ] Banyak output dikemas ZIP; nama berurutan (`nama-001.pdf`).
+- [x] Mode: rentang (`1-3,7`), setiap N halaman, setiap halaman. Adapter dan worker diuji dengan executor ter-injeksi; runtime QPDF belum tersedia di workstation Windows.
+- [x] Validasi rentang di aplikasi (angka positif, ≤ halaman) sebelum QPDF; input tak valid → `VALIDATION_FAILED`. Diuji pada adapter dan worker sebelum transformasi.
+- [x] Banyak output dikemas ZIP; nama berurutan (`nama-001.pdf`). ZIP dan persistence worker diuji; runtime engine belum diuji di workstation Windows.
 
 ### M3-06 `pdf.extract_pages` & `pdf.rotate` (M)
-- [ ] Extract rentang halaman → satu PDF; Rotate 90/180/270 untuk semua/rentang halaman.
-- [ ] Verifikasi jumlah halaman dan rotasi hasil (cek dengan `pdfinfo`).
-- [ ] Preview thumbnail menunjukkan hasil.
+- [x] Extract rentang halaman → satu PDF; Rotate 90/180/270 untuk semua/rentang halaman. Adapter dan worker diuji dengan executor ter-injeksi.
+- [x] Verifikasi jumlah halaman dan rotasi hasil melalui `pdfinfo`/QPDF diuji dengan executor ter-injeksi.
+- [x] Runtime Poppler/QPDF pada workstation Windows diverifikasi portable: QPDF 12.4.3 dan Poppler 26.09.0 lulus smoke test adapter serta worker persistence/preview.
+- [x] Preview thumbnail menunjukkan hasil. Persistence output dan preview PDF diuji pada worker.
 
 ### M3-07 `pdf.reorder` + `PageOrderEditor` (L)
-- [ ] Thumbnail halaman (server-side atau PDF.js) dengan drag-drop dan tombol keyboard untuk urut/hapus/rotasi.
-- [ ] Menghasilkan satu job `pdf.reorder` dengan `order` valid; dokumen 100 halaman tetap responsif.
-- [ ] Dapat dioperasikan keyboard; state loading thumbnail.
+- [x] Thumbnail halaman PDF.js dengan drag-drop dan tombol keyboard untuk urut/hapus/rotasi; minimal satu halaman dipertahankan.
+- [x] Menghasilkan satu job `pdf.reorder` dengan `pages` valid; subset halaman dihapus dan rotasi diterapkan melalui QPDF; dokumen dibatasi 100 halaman di editor.
+- [x] Dapat dioperasikan keyboard; state loading, error, dan retry thumbnail tersedia.
 
 ### M3-08 `pdf.to_images` (M)
-- [ ] PNG/JPEG, dpi 72–300 (default 150), rentang halaman opsional; hasil ZIP.
-- [ ] Batas halaman × dpi dijaga agar RAM/disk aman (`LIMIT`); melebihi → `TOO_MANY_PAGES`/pesan jelas.
-- [ ] Preview grid hasil.
+- [x] PNG/JPEG, dpi 72–300 (default 150), rentang halaman opsional; hasil ZIP berurutan.
+- [x] Batas halaman × dpi, piksel, dan estimasi ukuran raster dijaga sebelum render; melebihi batas menghasilkan pesan validasi.
+- [x] Preview grid hasil dengan preview gambar per halaman.
 
 ### M3-09 `archive.zip_create` & `zip_extract` (M)
-- [ ] Create: stream, nama entri disanitasi, duplikat diberi akhiran.
-- [ ] Extract: tolak `..`/absolut/symlink; batas entri, rasio, total ukuran (S-12); tidak menulis di luar workDir (test traversal & zip bomb).
-- [ ] Hasil ekstraksi disimpan sebagai output individual dengan retensi normal.
+- [x] Create: stream, nama entri disanitasi, duplikat diberi akhiran.
+- [x] Extract: tolak `..`/absolut/symlink; batas entri, rasio, total ukuran (S-12); tidak menulis di luar workDir (test traversal & zip bomb).
+- [x] Hasil ekstraksi disimpan sebagai output individual dengan retensi normal.
 
 ### M3-10 Riwayat (`/history`), pin, hapus (M)
-- [ ] Daftar job dengan filter status/operasi; paginasi cursor.
-- [ ] Pin/unpin (`expiresAt` null/diatur ulang); hapus file/job (termasuk massal).
-- [ ] Indikator sisa waktu retensi; state kosong.
+- [x] Daftar job dengan filter status/operasi; paginasi cursor.
+- [x] Pin/unpin (`expiresAt` null/diatur ulang); hapus file/job (termasuk massal).
+- [x] Indikator sisa waktu retensi; state kosong.
 
 ### M3-11 Benchmark & tuning concurrency (S)
-- [ ] Jalankan `tools/bench` seluruh corpus di VPS; catat OCPU, peak RAM per operasi.
-- [ ] Putuskan `HEAVY_SLOTS` dan concurrency `light`; catat di `DECISIONS.md`.
-- [ ] Tidak ada OOM-kill pada skenario terburuk (PDF besar + DOCX bersamaan).
+- [x] Jalankan `tools/bench` seluruh corpus di VPS ARM64 pada 2026-12-20; host memiliki 2 OCPU. Hasil image (20 operasi terukur dari 25) dan DOCX tersimpan di `docs/bench/2026-12-20-orchestration.json`, `docs/bench/2026-12-20-image-vps.md`, dan `docs/bench/2026-12-20-docx-vps.md`; peak per operasi tercatat di laporan.
+- [x] Putuskan `HEAVY_SLOTS=1` dan `LIGHT_CONCURRENCY=2` secara konservatif; keputusan dicatat di ADR-0046.
+- [x] Tidak ada OOM-kill pada skenario terburuk (PDF besar + DOCX bersamaan). Stress VPS ARM64 2026-12-20 menyelesaikan kedua job sebagai `COMPLETED`; worker `OOMKilled=false` dan `RestartCount=0`. Bukti tersimpan di `docs/bench/2026-12-20-stress.json` dan `docs/bench/2026-12-20-stress.md`.
+
 
 ---
 

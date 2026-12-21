@@ -17,7 +17,7 @@ Setiap file kecil (<2 MB; yang lebih besar dibuat oleh skrip generator). Daftar 
 
 | Kategori | Fixture |
 |---|---|
-| DOCX | teks sederhana; tabel; gambar tertanam; font kustom (Calibri/Arial); header/footer; 50 halaman; terproteksi password; rusak |
+| DOCX | teks sederhana; tabel; gambar tertanam; font kustom (Calibri/Arial/Times New Roman); header/footer; 50 halaman; terproteksi password; rusak |
 | XLSX | satu sheet; banyak sheet; sheet sangat lebar; formula; print area |
 | PPTX | 5 slide teks; gambar besar; font khusus |
 | TXT | UTF-8; Unicode/emoji; baris sangat panjang; kosong (0 byte) |
@@ -65,4 +65,4 @@ Aturan: jangan memakai dokumen pribadi/rahasia sebagai fixture.
 
 ## 7. Benchmark
 
-`tools/bench` mengukur untuk setiap fixture: durasi, peak RSS container (via `docker stats` sampling), ukuran in/out. Hasil dicatat di `docs/bench/<tanggal>.md` dan dipakai menyetel concurrency, `mem_limit`, dan keputusan ADR (mis. perlu Rust atau tidak).
+`tools/bench` mengukur untuk setiap fixture: durasi, ukuran in/out, jumlah halaman PDF, dan peak RSS container bila Docker mendeteksi container Gotenberg. `pnpm bench:docx` menjalankan DOCX 1, 10, dan 50 halaman melalui Gotenberg lalu menulis hasil ke `docs/bench/<tanggal>.md`. `pnpm bench:image` menjalankan kelima operasi gambar (`convert`, `resize`, `compress`, `strip_metadata`, `to_pdf`) pada fixture corpus dan fixture JPEG 12MP yang dibuat sementara; hasil ditulis ke `docs/bench/<tanggal>-image.md` serta `docs/bench/baseline.json`, dan fixture sementara selalu dibersihkan. HEIC dicatat sebagai tidak terukur bila dukungan native tidak tersedia. Jika engine tidak tersedia, command gagal dan baseline tetap ditandai belum terukur; angka yang belum diukur tidak diperkirakan. Jalankan dari checkout yang memuat script root tersebut; checkout lama akan melaporkan `Command "bench:docx" not found`.

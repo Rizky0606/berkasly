@@ -24,6 +24,7 @@ export const configSchema = z.object({
     (value) => value.startsWith('http://') || value.startsWith('https://'),
     'GOTENBERG_URL harus memakai skema http:// atau https://'
   ),
+  HEIF_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
   DATA_DIR: z.string().trim().min(1),
   WORK_DIR: z.string().trim().min(1),
   MIN_FREE_DISK_MB: POSITIVE_INTEGER,
@@ -44,14 +45,26 @@ export const configSchema = z.object({
   CLEANUP_INTERVAL_MINUTES: POSITIVE_INTEGER,
   HEAVY_SLOTS: POSITIVE_INTEGER,
   LIGHT_CONCURRENCY: POSITIVE_INTEGER,
+  SHARP_CONCURRENCY: POSITIVE_INTEGER.default(2),
+  SHARP_CACHE_MEMORY_MB: POSITIVE_INTEGER.default(100),
   TIMEOUT_DOC_TO_PDF_S: POSITIVE_INTEGER,
   TIMEOUT_PDF_COMPRESS_S: POSITIVE_INTEGER,
   TIMEOUT_IMAGE_S: POSITIVE_INTEGER,
+  TIMEOUT_PDF_TO_IMAGES_S: POSITIVE_INTEGER.default(120),
   TIMEOUT_TARGET_SIZE_S: POSITIVE_INTEGER
 });
 
 export type Environment = Record<string, string | undefined>;
 export type BerkaslyConfig = z.infer<typeof configSchema>;
+
+function normalizeOwnerPasswordHash(value: string | undefined): string | undefined {
+  if (value === undefined || value.length < 2) {
+    return value;
+  }
+  const first = value[0];
+  const last = value.at(-1);
+  return (first === last && (first === "'" || first === '"')) ? value.slice(1, -1) : value;
+}
 
 function issueFields(error: z.ZodError): string[] {
   const fields = error.issues.map((issue) => issue.path.join('.') || 'environment');
@@ -59,7 +72,10 @@ function issueFields(error: z.ZodError): string[] {
 }
 
 export function loadConfig(environment: Environment = process.env): BerkaslyConfig {
-  const result = configSchema.safeParse(environment);
+  const result = configSchema.safeParse({
+    ...environment,
+    OWNER_PASSWORD_HASH: normalizeOwnerPasswordHash(environment.OWNER_PASSWORD_HASH)
+  });
 
   if (!result.success) {
     const fields = issueFields(result.error);

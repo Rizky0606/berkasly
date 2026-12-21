@@ -16,7 +16,7 @@ df -h /         # disk
 docker --version && docker compose version
 ```
 
-**Spesifikasi aktual (isi saat M0-04):** `nproc = ___`, RAM = ___, disk = ___, region = ___.
+**Spesifikasi aktual (VPS Oracle ARM64, diverifikasi 2026-12-19):** `uname -m = aarch64`, `nproc = 2`, RAM = 11 GiB total (2.0 GiB used, 2.7 GiB free, 9.6 GiB available), swap = 4 GiB (1.1 GiB used, 2.9 GiB available), disk root = 174 GiB total / 93 GiB used / 82 GiB available (54% terpakai), region = belum diketahui, Docker = 29.10.2, Compose = v5.8.1.
 
 ## 2. Akses & jaringan
 
@@ -45,7 +45,7 @@ docker compose -f docker-compose.yml run --rm web pnpm db:deploy
 docker compose -f docker-compose.yml ps        # semua harus healthy
 ```
 
-Produksi **tidak** memakai `docker-compose.override.yml` (itu hanya untuk dev lokal); selalu sertakan `-f docker-compose.yml`.
+Produksi **tidak** memakai `docker-compose.override.yml` (itu hanya untuk dev lokal); selalu sertakan `-f docker-compose.yml`. Pada verifikasi M1-09 di VPS, overlay sementara dipakai hanya untuk build image font dan expose loopback benchmark; konfigurasi Caddy server tetap `8080:80` dan `8443:443`.
 
 Membuat hash password owner (contoh, di mesin dev):
 ```bash
@@ -59,7 +59,7 @@ node -e "import('argon2').then(a=>a.hash(process.argv[1],{type:a.argon2id}).then
 | OS + Docker | — | 1,0–1,5 GB | |
 | caddy | 128 MB | < 50 MB | |
 | web (Next.js) | 512 MB | 250–400 MB | |
-| worker (+gs, qpdf, libvips) | 3 GB | 200–400 MB | Lonjakan saat gambar besar/Ghostscript |
+| worker (+gs, qpdf, libvips) | 3 GB | 200–400 MB | Lonjakan saat gambar besar/Ghostscript; Sharp default concurrency 2/cache 100 MB |
 | postgres | 768 MB | 150–300 MB | |
 | redis | 256 MB | 20–50 MB | |
 | gotenberg (LibreOffice) | 2,5 GB | 500–900 MB | Lonjakan saat konversi |
@@ -68,6 +68,8 @@ node -e "import('argon2').then(a=>a.hash(process.argv[1],{type:a.argon2id}).then
 Tambahan bila diaktifkan (putuskan di ADR): ClamAV daemon ≈ 1–1,5 GB atau lebih; OCR (M5) ≈ 1–2 GB saat berjalan; Docling/ML > 2 GB (uji dulu).
 
 Aturan: jumlah `mem_limit` tidak boleh melebihi ±75% RAM host; sisakan ruang untuk page cache dan lonjakan.
+
+Worker image tuning memakai `SHARP_CONCURRENCY=2` dan `SHARP_CACHE_MEMORY_MB=100` secara default. Batch image dan `image.to_pdf` memproses file satu per satu agar buffer decode tidak menumpuk. Pada verifikasi VPS ARM64, batch 10 gambar 12 MP selesai 10/10 dalam 36 detik; Docker cgroup worker mencatat `memory.max=3,221,225,472` byte, `memory.peak=948,649,984` byte, dan `OOMKilled=false`.
 
 ## 5. Storage dan retensi
 
@@ -138,9 +140,76 @@ Buat hash baru, ubah `OWNER_PASSWORD_HASH`, jalankan seed ulang (`pnpm db:seed` 
 ### Dugaan kebocoran
 Ikuti `SECURITY.md` §7.
 
-## 10. Checklist ARM64 (jalankan `infra/scripts/check-arm64.sh`)
+## 10. Image aplikasi dan runtime ARM64
 
-- [ ] `uname -m` = `aarch64`; semua image berarsitektur `arm64` (`docker image inspect --format '{{.Architecture}}'`).
-- [ ] Versi: `gs --version`, `qpdf --version`, `pdftoppm -v`, `heif-convert --version`, Sharp memuat libvips (`node -e "console.log(require('sharp').versions)"`).
+- `infra/docker/web.Dockerfile`: Next.js standalone multi-stage, runtime Node.js Debian slim dan user bawaan `node` (UID non-root).
+- `infra/docker/worker.Dockerfile`: Node.js Debian slim, paket `ghostscript`, `qpdf`, `poppler-utils`, `libheif-examples`, Carlito, Liberation, dan DejaVu; runtime dijalankan user `worker` (UID 10001).
+- `infra/docker/gotenberg.Dockerfile`: turunan pinned `gotenberg/gotenberg:8.25.0` yang memasang `fontconfig`, Carlito, Liberation, dan DejaVu di container LibreOffice yang benar. Compose memasang volume `custom-fonts` read-only ke `/usr/local/share/fonts/custom`; letakkan file `.ttf`, `.otf`, atau `.ttc` di volume itu lalu restart Gotenberg. Cache fontconfig berada di tmpfs dan dibangun ulang saat startup, sehingga volume tidak boleh berisi cache.
+- Font Calibri/Arial/Times New Roman proprietary tidak disalin ke repository. Gotenberg 8.25.0 memakai Carlito dan Liberation sebagai pengganti metrik-kompatibel; font berlisensi hanya boleh dipasang oleh operator ke volume custom sesuai lisensinya.
+- Sharp dipin sebagai dependency langsung worker agar prebuilt libvips ARM64 tersedia pada runtime. `infra/docker/worker.Dockerfile` memasang `libheif-examples`, yang menyediakan `heif-convert`; web image tidak memerlukan decoder HEIC.
+- `HEIF_ENABLED=false` adalah default aman. Setel `HEIF_ENABLED=true` hanya setelah `docker compose run --rm worker ./check-arm64.sh` menemukan `heif-convert` dan smoke conversion sample HEIC nyata lulus pada deployment aktual. API katalog web menyembunyikan `heic-to-jpg` dan `heic-to-webp` saat false; operasi lain dan tool gambar biasa tetap terlihat. Web dan worker harus memakai konfigurasi capability yang konsisten agar UI tidak menawarkan operasi yang runtime worker tidak dapat jalankan.
+- Worker menjalankan rekonsiliasi DB↔BullMQ, consumer heavy/light, dan scheduler cleanup retensi tiap `CLEANUP_INTERVAL_MINUTES` (default 10). Cleanup manual tersedia lewat `pnpm cleanup:run`. Shutdown menunggu siklus cleanup aktif selesai, lalu menutup consumer, queue, dan koneksi DB setelah `SIGINT`/`SIGTERM`.
+- Image publik di Compose dipin ke `caddy:2.10.2-alpine`, `gotenberg/gotenberg:8.25.0`, `postgres:16.10-alpine`, dan `redis:7.4.12-alpine`. Build aplikasi di VPS menghasilkan image `linux/arm64`; image publik di-pull dari manifest ARM64.
+- Gotenberg 8.25.0 diverifikasi dengan `docker run --rm --entrypoint gotenberg gotenberg/gotenberg:8.25.0 --help`; flag `--api-timeout`, `--libreoffice-restart-after`, dan `--chromium-disable-javascript` tersedia.
+- Healthcheck Compose web meminta `GET /api/health` sebagai pemeriksaan proses ringan. Endpoint `GET /api/health/deep` memeriksa PostgreSQL, Redis/BullMQ, Gotenberg, dan ruang disk; endpoint deep tetap membutuhkan sesi autentikasi dan tidak dipakai pada healthcheck publik.
+- Healthcheck Gotenberg meminta `GET /health` via `curl`, yang tersedia pada image resmi 8.25.0.
+- Pada VPS verifikasi, port 80/443 sudah dipakai service nginx host sehingga Compose diuji dengan mapping sementara `8080:80` dan `8443:443`; file produksi tetap memetakan Caddy ke 80/443.
+- Smoke test VPS (2026-12-19): keenam service Compose berstatus `healthy`, request `curl http://127.0.0.1:8080/` berhasil melalui Caddy ke web, dan `ss -tlnp` tidak menunjukkan PostgreSQL, Redis, atau Gotenberg dipublish oleh Compose.
+
+### 10.1 Font kustom
+
+```bash
+mkdir -p /var/lib/docker/volumes/berkasly_custom-fonts/_data
+# Salin font yang lisensinya mengizinkan deployment ke direktori tersebut.
+docker compose -f docker-compose.yml restart gotenberg
+```
+
+Verifikasi setelah restart memakai benchmark nyata; fontconfig membaca volume ketika LibreOffice memulai. Jangan mount direktori cache host dan jangan mengganti volume dengan bind mount yang dapat ditulis oleh container.
+
+### 10.2 Benchmark orchestration and concurrency stress (M3-11)
+
+After the production Compose stack is healthy, run the complete corpus orchestration from the checkout on the VPS:
+
+```bash
+WORKER_CONTAINER_ID="$(docker compose -f docker-compose.yml ps -q worker)" \
+pnpm bench:orchestrate
+```
+
+The command records the host OCPU and, when `WORKER_CONTAINER_ID` is valid, samples Docker worker memory while image and DOCX benchmarks run. It writes dated files under `docs/bench/`. It uses argument arrays with `shell: false`, bounded output, and timeouts; unavailable services, fixtures, or commands fail without producing a completed report. `BENCH_RUN_STRESS=1` additionally invokes `pnpm bench:stress`, but the stress command normally needs explicit credentials and a real large PDF:
+
+```bash
+BENCH_BASE_URL=https://berkasly.example.test \
+BENCH_EMAIL=owner@example.test BENCH_PASSWORD='...' \
+PDF_BENCH_FIXTURE=/path/to/large.pdf \
+WORKER_CONTAINER_ID="$(docker compose -f docker-compose.yml ps -q worker)" \
+pnpm bench:stress
+```
+
+The stress scenario creates `pdf.compress` and `doc.to_pdf` concurrently and reports both terminal statuses plus worker memory samples. Do not report OCPU, RAM, or OOM results until these commands have actually run on the target VPS. If the workstation lacks the production engines or service, leave M3-11 evidence pending.
+
+### 10.3 Benchmark DOCX di VPS
+
+`pnpm bench:docx` dan `tools/bench/docx.mjs` hanya tersedia pada checkout M1-09. Jika pnpm menjawab `Command "bench:docx" not found`, checkout server masih lebih lama dan hasil tersebut bukan kegagalan benchmark; sinkronkan `package.json`, `tools/bench/`, fixture DOCX, dan perubahan Compose terlebih dahulu. Node yang dipakai juga harus memenuhi `>=26.15.1 <27`. Tool menerima `GOTENBERG_CONTAINER_ID` ketika container dijalankan lewat overlay atau `docker run` terisolasi, dan memakai parser PDF bounded bila `qpdf`/`pdfinfo` tidak tersedia di host.
+
+Compose produksi sengaja tidak mem-publish Gotenberg ke host. Untuk benchmark satu kali, expose hanya ke loopback melalui override dev, lalu kembalikan service ke Compose produksi:
+
+```bash
+# Jalankan dari checkout yang sudah memuat script bench:docx.
+docker compose -f docker-compose.yml -f docker-compose.override.yml up -d --force-recreate gotenberg
+GOTENBERG_URL=http://127.0.0.1:3001 GOTENBERG_CONTAINER_ID="$(docker compose -f docker-compose.yml -f docker-compose.override.yml ps -q gotenberg)" pnpm bench:docx
+
+docker compose -f docker-compose.yml -f docker-compose.override.yml stop gotenberg
+docker compose -f docker-compose.yml up -d --force-recreate gotenberg
+```
+
+Jangan memakai port mapping tersebut sebagai konfigurasi produksi permanen. Setelah benchmark, verifikasi font di container yang direkreasi dan pastikan hanya Caddy yang mem-publish port.
+
+## 11. Checklist ARM64 (jalankan `infra/scripts/check-arm64.sh`)
+
+Skrip disalin ke image worker sebagai `/app/check-arm64.sh`; setelah build, jalankan `docker compose run --rm worker ./check-arm64.sh` agar pemeriksaan memakai runtime dan binary image yang sama. Pada verifikasi VPS, skrip lulus: host `aarch64`, Node `arm64`, Ghostscript 10.00.0, qpdf 11.3.0, Poppler 22.12.0, libheif 1.15.1, dan libvips Sharp 8.18.8 berhasil dimuat. Lingkungan pengembangan ini tidak memiliki Docker atau `heif-convert`, sehingga keberhasilan native HEIC dan ARM64 harus dicatat dari perintah deployment, bukan diklaim dari test mock.
+
+- [x] `uname -m` = `aarch64`; semua image berarsitektur `arm64` (`docker image inspect --format '{{.Architecture}}'`).
+- [x] Versi: `gs --version`, `qpdf --version`, `pdftoppm -v`, versi libheif dari `heif-convert --help`, Sharp memuat libvips (`node -e "console.log(require('sharp').versions)"`).
 - [ ] Fixture HEIC, PDF, DOCX lolos corpus di VPS.
-- [ ] Gotenberg `GET /health` OK; konversi DOCX contoh berhasil.
+- [x] Pada verifikasi VPS ARM64, sample iPhone nyata lulus smoke job HEIC → JPG/WEBP melalui API, queue, worker, dan download; `heif-convert` tersedia. Default repository `HEIF_ENABLED=false` tetap dipertahankan dan capability tidak diaktifkan otomatis.
+- [x] Gotenberg `GET /health` OK. Konversi DOCX contoh belum masuk scope M0-04 dan diverifikasi pada M1.

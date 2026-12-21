@@ -7,22 +7,22 @@ Angka limit/timeout adalah **titik awal**; ubah berdasarkan benchmark (`tools/be
 
 | Operasi | Input (MIME terdeteksi) | Output | Engine | Kelas | Timeout |
 |---|---|---|---|---|---:|
-| `doc.to_pdf` | DOCX, XLSX, PPTX, (ODT/ODS/ODP/RTF di M5), TXT | PDF | Gotenberg (LibreOffice) | heavy | 120 dtk |
-| `image.convert` | JPEG, PNG, WEBP, HEIC/HEIF (+AVIF di M5) | JPEG, PNG, WEBP | Sharp; HEIC via libheif CLI | light | 60 dtk |
-| `image.resize` | JPEG, PNG, WEBP, HEIC | format sama/dipilih | Sharp | light | 60 dtk |
+| `doc.to_pdf` | DOCX (M1-01); XLSX/PPTX/TXT (M1-02); ODT/ODS/ODP/RTF (M5) | PDF | Gotenberg (LibreOffice) | heavy | `TIMEOUT_DOC_TO_PDF_S` (120 dtk) |
+| `image.convert` | JPEG, PNG, WEBP (M2-01); HEIC/HEIF (M2-06); AVIF (M5) | JPEG, PNG, WEBP | Sharp; HEIC via libheif CLI | light | 60 dtk |
+| `image.resize` | JPEG, PNG, WEBP (M2-02); HEIC/HEIF (M2-06) | format sama | Sharp | light | 60 dtk |
 | `image.compress` | JPEG, PNG, WEBP | format sama/dipilih | Sharp | light | 60 dtk |
-| `image.strip_metadata` | JPEG, PNG, WEBP, HEIC | format sama | Sharp | light | 30 dtk |
+| `image.strip_metadata` | JPEG, PNG, WEBP, HEIC, GIF | format sama | Sharp (HEIC/GIF pass-through) | light | 30 dtk |
 | `image.to_pdf` | JPEG, PNG, WEBP | PDF (1 halaman/gambar) | Sharp (normalisasi) + QPDF/ pdf-lib* | light | 60 dtk |
 | `pdf.compress` | PDF | PDF | Ghostscript | heavy | 180 dtk |
-| `pdf.merge` | PDF ×2..N | PDF | QPDF | light | 60 dtk |
-| `pdf.split` | PDF | PDF ×N (atau ZIP) | QPDF | light | 60 dtk |
-| `pdf.rotate` | PDF | PDF | QPDF | light | 30 dtk |
-| `pdf.extract_pages` | PDF | PDF | QPDF | light | 30 dtk |
+| `pdf.merge` | PDF ×2–10 | PDF | QPDF | light | 60 dtk |
+| `pdf.split` | PDF | ZIP berisi PDF ×N | QPDF | light | 60 dtk |
+| `pdf.rotate` | PDF | PDF | QPDF | light | 60 dtk |
+| `pdf.extract_pages` | PDF | PDF | QPDF | light | 60 dtk |
 | `pdf.reorder` | PDF | PDF | QPDF | light | 30 dtk |
 | `pdf.to_images` | PDF | PNG/JPG ×N (ZIP) | Poppler `pdftoppm` | light | 120 dtk |
 | `compress.target_size` | JPEG, PNG, WEBP, PDF | sama | loop di atas Sharp/Ghostscript | heavy (PDF) / light (gambar) | 240 dtk |
-| `archive.zip_create` | file apa pun yang valid | ZIP | `archiver`/`yazl` (stream) | light | 120 dtk |
-| `archive.zip_extract` | ZIP | file-file (disimpan sebagai output) | `yauzl` + pemeriksaan keamanan | light | 120 dtk |
+| `archive.zip_create` | file apa pun yang valid | ZIP | Node.js `fs` + `zlib` (bounded streaming) | light | 120 dtk |
+| `archive.zip_extract` | ZIP | file-file (disimpan sebagai output) | Node.js ZIP parser + `fs`/`zlib`, pemeriksaan keamanan | light | 120 dtk |
 
 \* Untuk `image.to_pdf`, bandingkan `pdf-lib` (embed JPEG/PNG tanpa re-encode) vs Sharp→PDF via LibreOffice; pilih lewat ADR di M2. Default: `pdf-lib`.
 
@@ -41,18 +41,37 @@ Angka limit/timeout adalah **titik awal**; ubah berdasarkan benchmark (`tools/be
 ## 3. Detail per engine
 
 ### 3.1 Gotenberg (LibreOffice)
+- Image yang dipakai dipin ke `gotenberg/gotenberg:8.25.0`; daftar ekstensi diverifikasi terhadap dokumentasi resmi Gotenberg 8.x untuk versi tersebut.
+- M1-02 mengaktifkan tepat `.docx`, `.xlsx`, `.pptx`, dan `.txt`; format lain mengikuti milestone pada matriks. Keempatnya diterima oleh route LibreOffice pada Gotenberg 8.25.0.
+- Endpoint: `POST /forms/libreoffice/convert` dengan multipart field `files` dan nama file asli sebagai filename.
+- Client memakai timeout request 120 detik secara default, maksimal dua attempt total; retry hanya network error dan HTTP 408, 429, 502, 503, atau 504. Queue worker memakai kelas resource `heavy` dan semaphore `HEAVY_SLOTS`.
+- Response PDF diverifikasi worker dengan magic bytes, `qpdf --check`, dan `qpdf --show-npages`; jumlah halaman harus bilangan positif dan tidak boleh melebihi `MAX_PDF_PAGES`.
+- Setelah PDF lolos verifikasi, worker membuat preview halaman pertama dengan `pdftoppm -r 60 -f 1 -l 1 -png <pdf> <prefix>`. File `${prefix}-1.png` harus regular dan non-empty, lalu diverifikasi sebagai PNG sebelum disimpan sebagai `StoredFile` role `PREVIEW` pada namespace `previews`.
+- Kegagalan qpdf, output kosong/non-regular, jumlah halaman tidak valid, atau thumbnail yang gagal dibuat dipetakan ke `OUTPUT_INVALID`; jumlah halaman di atas `MAX_PDF_PAGES` dipetakan ke `TOO_MANY_PAGES`. `ENGINE_UNAVAILABLE`, timeout, dan pembatalan tetap dipertahankan; job tidak pernah dipersist sebagian dan workDir dibersihkan di `finally`.
+- Pemetaan error aman: HTTP 400/422 → `CORRUPT_FILE`, indikasi password/enkripsi dari response → `PASSWORD_PROTECTED`, engine tidak tersedia setelah retry → `ENGINE_UNAVAILABLE`, timeout → `TIMEOUT`.
 - Endpoint: `POST /forms/libreoffice/convert` (multipart), 1 request pada satu waktu (semaphore heavy).
-- Dukungan format dan flag bergantung versi Gotenberg: **verifikasi** daftar ekstensi pada versi yang dipakai. Jika `.txt` tidak diterima, bungkus teks ke HTML sederhana dan gunakan rute Chromium (`/forms/chromium/convert/html`).
-- Font: image worker/Gotenberg harus memiliki font umum (Carlito ≈ Calibri, Liberation ≈ Arial/Times/Courier, DejaVu). Font kustom dimasukkan ke volume font dan diuji dengan fixture.
+- Dukungan format diverifikasi dari tabel supported extensions Gotenberg 8.x: Word processing `.txt`, spreadsheets `.xlsx`, presentations `.pptx`; runtime direct conversion tetap perlu dijalankan di Docker/ARM64 deployment karena Docker tidak tersedia pada lingkungan pengembangan ini.
+- TXT memakai route LibreOffice langsung. Fallback Chromium HTML tidak diaktifkan karena versi pinned menerima `.txt`; JavaScript Chromium tetap nonaktif sebagai hardening Compose.
+- Image `infra/docker/gotenberg.Dockerfile` menyediakan `fonts-crosextra-carlito`, `fonts-liberation`/`fonts-liberation2`, dan `fonts-dejavu` di container LibreOffice. Compose memasang volume read-only `custom-fonts` ke `/usr/local/share/fonts/custom`; fontconfig memindai direktori itu saat startup dengan cache sementara di `/tmp/fontconfig`. Fixture TXT menguji Unicode/emoji dan baris panjang; LibreOffice melakukan wrapping sesuai layout halaman.
+- Calibri, Arial, dan Times New Roman tidak didistribusikan ke repository karena lisensi Microsoft. `tools/bench/generate-docx.mjs` membuat DOCX uji yang mendeklarasikan ketiga keluarga tersebut. Verifikasi output menerima nama font sumber atau pengganti metrik-kompatibel (`Carlito`, `Liberation Sans`, `Liberation Serif`) melalui `tools/bench/verify-fonts.mjs`.
+- Benchmark DOCX 1, 10, dan 50 halaman dijalankan dengan `pnpm bench:docx`; hasil aktual disimpan di `docs/bench/<tanggal>.md`. Skrip gagal jika Gotenberg tidak tersedia dan tidak membuat angka palsu; peak RSS container disampling dengan `docker stats` bila container terdeteksi.
 - Pesan umum: dokumen terproteksi password → `PASSWORD_PROTECTED`; kegagalan konversi → `ENGINE_FAILED` (detail hanya di log).
-- Excel: periksa print area/orientasi; sheet sangat lebar dapat terpotong → tampilkan catatan di UI (`FIDELITY_MAY_DIFFER`).
+- Excel: adapter membaca metadata worksheet XML secara bounded tanpa dependency baru. Bila `dimension`/referensi sel menunjukkan kolom di atas **256 kolom**, hasil tetap diproses tetapi diberi warning `FIDELITY_MAY_DIFFER`; ini bukan error.
+- LibreOffice tidak menjamin layout identik dengan Microsoft Office; print area/orientasi dan font tetap dapat mengubah pagination.
 
 ### 3.2 Sharp / libvips
 - `sharp(input, { limitInputPixels, failOn: 'error' })`; pipeline `.rotate()` (terapkan EXIF orientation) sebelum resize/strip.
-- Kompres: JPEG `mozjpeg: true`, quality default 80; WEBP quality 80; PNG `palette: true` + `compressionLevel: 9` bila diminta (lossy quantization), jika tidak lossless.
-- Strip metadata: default Sharp membuang metadata; untuk mempertahankan gunakan `.keepMetadata()` (nama API bisa berbeda antarversi — cek dokumentasi versi terpasang).
-- Concurrency libvips: set `sharp.concurrency(2)` dan `sharp.cache({ memory: 100 })` agar tidak menghabiskan RAM.
-- **HEIC**: biner prebuilt Sharp umumnya **tidak** menyertakan decoder HEVC. Gunakan `heif-convert` (paket `libheif-examples`) → JPEG/PNG sementara → lanjut Sharp. Verifikasi paket tersedia di ARM64 pada image worker.
+- M2-01 menerima JPEG, PNG, dan WEBP berdasarkan magic bytes. GIF (termasuk GIF animasi) terdeteksi tetapi ditolak dengan `UNSUPPORTED_TYPE`; sistem tidak mengambil frame pertama. `image.strip_metadata` menerima GIF untuk pass-through byte-identik dengan warning `METADATA_NOT_REMOVED`, mempertahankan seluruh animasi.
+- M2-02 menerima JPEG, PNG, dan WEBP berdasarkan magic bytes. HEIC/HEIF tetap ditunda ke M2-06 karena memerlukan `heif-convert`; GIF tidak termasuk allowlist resize. `image.strip_metadata` menerima HEIC sebagai pass-through byte-identik dengan warning `METADATA_NOT_REMOVED`; file tidak dikonversi dan tetap mengikuti batasan M2-06.
+- Konversi PNG transparan ke JPEG memakai `.flatten({ background: '#ffffff' })` dan memberi warning `TRANSPARENCY_FLATTENED`. Output image diverifikasi ulang dengan `metadata()` serta dimensi positif sebelum dipersist.
+- Kompres M2-03: JPEG memakai `.jpeg({ quality, mozjpeg: true })`, WEBP memakai quality 1–100 (default 80), dan PNG memilih `lossless` (`compressionLevel: 9`) atau `palette` (`palette: true`, `compressionLevel: 9`). Format keluaran dapat dipilih JPEG, PNG, atau WEBP.
+- Setelah candidate selesai ditulis dan diverifikasi, worker membandingkan byte candidate dengan input. Jika candidate tidak lebih kecil (`>=`), candidate dihapus, input disalin ke output baru, MIME/ekstensi asli dipertahankan, dan warning `NO_SIZE_REDUCTION` dicatat. Metrics `inputBytes`, `outputBytes`, dan `durationMs` disimpan untuk `SizeSummary`.
+- `image.strip_metadata` meng-encode ulang JPEG, PNG, dan WEBP; pipeline `.rotate()` menerapkan EXIF orientation lebih dulu, lalu default Sharp membuang EXIF, GPS, IPTC, dan XMP. GIF dan HEIC disalin byte-identik ke output baru dengan warning `METADATA_NOT_REMOVED`, tanpa mengubah animasi atau mengklaim pembersihan metadata. Output yang di-encode ulang harus terbaca dengan dimensi positif dan format sama seperti input.
+- HEIC decode/konversi tetap scope M2-06; pada `image.strip_metadata`, HEIC hanya disalin byte-for-byte sebagai output baru dan diberi warning `METADATA_NOT_REMOVED`.
+- Concurrency libvips dikonfigurasi saat worker start dari `SHARP_CONCURRENCY` dan `SHARP_CACHE_MEMORY_MB`; default aman untuk worker 3 GB adalah `sharp.concurrency(2)` dan `sharp.cache({ memory: 100 })` (MB). Jangan menaikkan nilai tanpa benchmark karena setiap job image dapat memakai buffer decode sementara.
+- Batch image diproses berurutan. Input disalin ke workDir per file tanpa menggabungkan buffer penuh; adapter `image.to_pdf` membaca dan menormalisasi satu gambar per iterasi, lalu segera melanjutkan ke gambar berikutnya. Progress disimpan di `Job.metrics.fileProgress` sebagai JSON string berisi `{index,fileId,name,status}` dengan status `pending`, `processing`, `completed`, atau `failed`.
+- **HEIC**: biner prebuilt Sharp umumnya **tidak** menyertakan decoder HEVC. Gunakan `heif-convert` (paket `libheif-examples`) lewat `safeExec(command, args[])` tanpa shell. HEIC/HEIF hanya menghasilkan JPEG atau WEBP: `heif-convert <input> <temporary-jpeg>` dijalankan di workDir per job, lalu Sharp menerapkan `.rotate()` (orientasi EXIF), membatasi `MAX_IMAGE_MEGAPIXELS`, dan menulis output baru. WEBP dinormalisasi lewat Sharp karena `heif-convert` tidak menyediakan output WEBP pada kontrak ini; HEIC → PNG ditolak. Temporary JPEG dan output parsial dibersihkan pada semua jalur gagal. Verifikasi paket tersedia di ARM64 pada image worker.
+- **`image.to_pdf` (M2-07)**: menerima JPEG, PNG, dan WEBP; satu input menghasilkan satu halaman dan beberapa input menghasilkan satu PDF dengan urutan `job.inputs.position`. Sharp menerapkan orientasi EXIF lalu menormalisasi JPEG/WEBP menjadi JPEG dan PNG tetap PNG sebelum `pdf-lib@1.17.1` meng-embed gambar. `pageSize` adalah `A4`, `Letter`, atau `image`; margin integer 0–1000 point diterapkan di semua sisi, dan gambar diskalakan masuk ke A4/Letter tanpa distorsi. Adapter memeriksa jumlah halaman dan worker memverifikasi magic bytes, `qpdf --check`, `qpdf --show-npages`, serta membuat preview halaman pertama. Output dan preview disimpan sebagai file baru; input tidak pernah ditimpa. Batas awalnya `MAX_BATCH_FILES`, `MAX_PDF_PAGES`, dan `TIMEOUT_IMAGE_S`.
 
 ### 3.3 Ghostscript (kompres PDF)
 Perintah dasar (via `safeExec`, tanpa shell):
@@ -75,17 +94,23 @@ gs -sDEVICE=pdfwrite -dCompatibilityLevel=1.4 -dPDFSETTINGS=<preset>
 - Verifikasi: `qpdf --check` + jumlah halaman sama dengan input.
 
 ### 3.4 QPDF
-- Merge: `qpdf --empty --pages a.pdf b.pdf -- out.pdf`
+- Merge: `qpdf --empty --pages a.pdf b.pdf -- out.pdf`; adapter menerima 2–10 input dan meneruskan argumen path dalam urutan `job.inputs.position`, sehingga urutan halaman hasil sama dengan urutan file pengguna.
+- M3-05 `pdf.split` memakai mode `ranges`, `every_n`, atau `each_page`; rentang dan `n` divalidasi aplikasi (positif, dalam jumlah halaman aktual, tanpa karakter tambahan) sebelum QPDF. Setiap hasil adalah PDF baru; bila lebih dari satu, ZIP valid berisi `<stem>-001.pdf`, `<stem>-002.pdf`, dst. dengan stem disanitasi. ZIP diuji integritas central directory dan semua output non-empty.
+- M3-06 `pdf.extract_pages` menghasilkan satu PDF dengan jumlah halaman persis jumlah rentang terpilih. `pdf.rotate` hanya menerima 90/180/270 dan rentang `all` atau pilihan halaman; jumlah halaman harus tidak berubah. Worker memverifikasi rotasi hasil melalui `pdfinfo` selain `qpdf --check` dan `--show-npages`.
+- Ketiga operasi memakai queue kelas `light`, tidak menimpa input, memakai batas `MAX_PDF_PAGES=500`, dan membersihkan workDir pada semua jalur. Preview halaman pertama dirender privat via `pdftoppm`. Runtime smoke workstation Windows berhasil pada QPDF 12.4.3 dan Poppler 26.09.0 untuk `--check`, page count, split ZIP, extract, rotate, `pdfinfo`, `pdftoppm`, dan persistence worker; binary dipasang portable di luar repository.
+- Sebelum merge, setiap input menjalani `qpdf --check` dan `qpdf --show-npages`. PDF rusak menghasilkan `CORRUPT_FILE` dengan nama asli yang telah disanitasi (basename, tanpa path/control character); PDF terenkripsi menghasilkan `PASSWORD_PROTECTED` dengan nama yang sama. Pesan tidak memuat path server atau output engine.
+- Total halaman semua input harus ≤ `MAX_PDF_PAGES`; merge tidak dipanggil bila batas terlampaui. Setelah merge, output harus lolos `qpdf --check`, berukuran positif, dan `qpdf --show-npages` harus sama dengan jumlah halaman seluruh input.
 - Extract/split rentang: `qpdf in.pdf --pages . 1-3,7 -- out.pdf`
 - Rotate: `qpdf in.pdf --rotate=+90:2-4 -- out.pdf`
-- Reorder: `qpdf in.pdf --pages . 3,1,2,4-z -- out.pdf`
+- Reorder: `qpdf in.pdf --pages . 3,1,2,4-z -- out.pdf`; aplikasi menerima subset halaman unik dan menjalankan QPDF kedua untuk rotasi per halaman (`--rotate=+90:2`).
 - Halaman: `qpdf --show-npages in.pdf`; validasi: `qpdf --check in.pdf`.
 - Validasi rentang halaman di sisi aplikasi sebelum memanggil QPDF (angka positif, ≤ jumlah halaman, tidak ada karakter lain).
 
 ### 3.5 Poppler
-- `pdftoppm -r <dpi> -png|-jpeg [-f N -l M] in.pdf prefix` (dpi 72–300, default 150); batasi jumlah halaman × dpi agar tidak memboroskan RAM/disk.
+- `pdftoppm -r <dpi> -png|-jpeg [-f N -l M] in.pdf prefix` (dpi 72–300, default 150); `pdf.to_images` mengemas halaman terpilih berurutan ke ZIP, mempertahankan JPG sebagai `.jpg`, dan mempersist preview setiap halaman.
+- `pdf.to_images` membatasi total piksel dan estimasi ukuran raster sebelum render; timeout Poppler 60 detik per halaman.
 - `pdfinfo` untuk metadata (halaman, ukuran, terenkripsi).
-- Thumbnail preview server-side: `pdftoppm -r 60 -f 1 -l 1`.
+- Thumbnail preview server-side: `pdftoppm -r 60 -f 1 -l 1 -png`; hanya halaman pertama yang dirender, dan hasilnya dipersist sebagai file privat role `PREVIEW`.
 
 ### 3.6 Arsip
 - Buat ZIP secara stream; hindari memuat semua ke memori. Nama entri disanitasi (tanpa path absolut/`..`), duplikat diberi akhiran.
@@ -103,12 +128,11 @@ Input: `targetBytes`, file, `minQuality` (default 40), `maxAttempts` (maks 8).
 5. **PNG**: sarankan konversi ke WEBP/JPG; jika tetap PNG → quantization palet + penurunan dimensi.
 
 **PDF**
-1. Coba berurutan `/printer` → `/ebook` → `/screen`; berhenti pada hasil pertama ≤ target.
-2. Jika belum: Custom dengan resolusi 120 → 96 → 72 → 60 dpi.
-3. Jika tetap belum: kembalikan hasil terkecil + `TARGET_NOT_REACHED` (mis. dokumen dominan teks vektor atau gambar sudah minimal).
-4. Pilih hasil **paling berkualitas** yang memenuhi target (bukan paling kecil), kecuali tak ada yang memenuhi.
+1. Bentuk urutan kandidat `/printer` → `/ebook` → `/screen` → `custom-120` → `custom-96` → `custom-72` → `custom-60`; jalankan paling banyak `maxAttempts` kandidat (default 8, maksimum 8).
+2. Berhenti segera pada hasil pertama berukuran ≤ `targetBytes`; karena urutan bergerak dari kualitas lebih tinggi ke lebih rendah, ini adalah kandidat paling berkualitas yang memenuhi target.
+3. Jika seluruh kandidat yang dijalankan belum memenuhi target, kembalikan kandidat dengan ukuran terkecil + warning `TARGET_NOT_REACHED` (mis. dokumen dominan teks vektor atau gambar sudah minimal). Jika tidak ada kandidat valid, job gagal dan tidak menghasilkan output.
 
-Semua percobaan dicatat di `metrics` (`attempts`, `finalBytes`, `strategy`) dan ditampilkan ringkas di UI.
+Setiap percobaan kandidat yang berhasil diverifikasi jumlah halamannya sama dengan input. Metrics mencatat `attempts` (jumlah kandidat Ghostscript yang selesai), `finalBytes` (ukuran output), dan `strategy` (`printer`, `ebook`, `screen`, atau `custom-<dpi>`); UI menampilkannya ringkas. Warning `TARGET_NOT_REACHED.details` mencakup `targetBytes` dan `finalBytes`.
 
 ## 5. Verifikasi output
 

@@ -33,10 +33,14 @@ const VALID_ENV = {
   CLEANUP_INTERVAL_MINUTES: '10',
   HEAVY_SLOTS: '1',
   LIGHT_CONCURRENCY: '2',
+  SHARP_CONCURRENCY: '2',
+  SHARP_CACHE_MEMORY_MB: '100',
   TIMEOUT_DOC_TO_PDF_S: '120',
   TIMEOUT_PDF_COMPRESS_S: '180',
   TIMEOUT_IMAGE_S: '60',
-  TIMEOUT_TARGET_SIZE_S: '240'
+  TIMEOUT_PDF_TO_IMAGES_S: '120',
+  TIMEOUT_TARGET_SIZE_S: '240',
+  HEIF_ENABLED: 'false'
 } as const;
 
 describe('loadConfig', () => {
@@ -47,17 +51,38 @@ describe('loadConfig', () => {
     expect(config.MAX_UPLOAD_MB).toBe(100);
     expect(config.MAX_IMAGE_MEGAPIXELS).toBe(100);
     expect(config.SESSION_SECRET).toBe(VALID_ENV.SESSION_SECRET);
+    expect(config.HEIF_ENABLED).toBe(false);
+    expect(config.SHARP_CONCURRENCY).toBe(2);
+    expect(config.SHARP_CACHE_MEMORY_MB).toBe(100);
   });
 
   it('uses safe defaults for optional runtime settings', () => {
     const environment: Record<string, string | undefined> = { ...VALID_ENV };
     environment.NODE_ENV = undefined;
     environment.LOG_LEVEL = undefined;
+    environment.HEIF_ENABLED = undefined;
+    environment.SHARP_CONCURRENCY = undefined;
+    environment.SHARP_CACHE_MEMORY_MB = undefined;
 
     const config = loadConfig(environment);
 
     expect(config.NODE_ENV).toBe('development');
     expect(config.LOG_LEVEL).toBe('info');
+    expect(config.HEIF_ENABLED).toBe(false);
+    expect(config.SHARP_CONCURRENCY).toBe(2);
+    expect(config.SHARP_CACHE_MEMORY_MB).toBe(100);
+  });
+
+  it('enables HEIF only when explicitly configured', () => {
+    const config = loadConfig({ ...VALID_ENV, HEIF_ENABLED: 'true' });
+
+    expect(config.HEIF_ENABLED).toBe(true);
+  });
+
+  it('accepts shell-style quotes around the password hash', () => {
+    const config = loadConfig({ ...VALID_ENV, OWNER_PASSWORD_HASH: `'${VALID_ENV.OWNER_PASSWORD_HASH}'` });
+
+    expect(config.OWNER_PASSWORD_HASH).toBe(VALID_ENV.OWNER_PASSWORD_HASH);
   });
 
   it('fails with field names and no secret values when env is invalid', () => {

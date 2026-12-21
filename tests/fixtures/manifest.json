@@ -1,0 +1,56 @@
+[
+  {
+    "name": "font-fidelity.docx",
+    "type": "docx",
+    "purpose": "Calibri, Arial, and Times New Roman metric-compatible font fallback",
+    "expectation": "PDF output contains embedded or metric-compatible substitute font names"
+  },
+  {
+    "name": "docx-benchmark-1-page.docx",
+    "type": "docx",
+    "purpose": "DOCX conversion baseline, one page",
+    "expectation": "PDF conversion succeeds with one page"
+  },
+  {
+    "name": "docx-benchmark-10-page.docx",
+    "type": "docx",
+    "purpose": "DOCX conversion baseline, ten pages",
+    "expectation": "PDF conversion succeeds with ten pages"
+  },
+  {
+    "name": "docx-benchmark-50-page.docx",
+    "type": "docx",
+    "purpose": "DOCX conversion baseline, fifty pages",
+    "expectation": "PDF conversion succeeds with fifty pages"
+  },
+  {
+    "name": "image-exif-orientation-6.jpg",
+    "type": "jpeg",
+    "purpose": "JPEG dengan orientasi EXIF 6",
+    "expectation": "Rotasi EXIF diterapkan sebelum output ditulis"
+  },
+  {
+    "name": "image-transparent.png",
+    "type": "png",
+    "purpose": "PNG dengan transparansi alpha",
+    "expectation": "Konversi ke JPEG diratakan putih dan memberi warning"
+  },
+  {
+    "name": "image-sample.webp",
+    "type": "webp",
+    "purpose": "WEBP kecil untuk konversi lintas format",
+    "expectation": "Konversi JPEG, PNG, dan WEBP berhasil"
+  },
+  {
+    "name": "image-animated.gif",
+    "type": "gif",
+    "purpose": "GIF animasi dua frame",
+    "expectation": "Ditolak dengan UNSUPPORTED_TYPE tanpa mengambil frame pertama"
+  },
+  {
+    "name": "image-heic-orientation-6.heic",
+    "type": "heic",
+    "purpose": "Fixture HEIC CC0 dengan irot/orientasi 6 untuk konversi HEVC dan verifikasi output upright",
+    "expectation": "heif-convert menghasilkan output JPEG valid berukuran 1200 x 800"
+  }
+]

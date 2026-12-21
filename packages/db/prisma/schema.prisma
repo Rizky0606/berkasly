@@ -58,17 +58,21 @@ model StoredFile {
   pageCount    Int?
   width        Int?
   height       Int?
+  sourceFileId String?   @db.Uuid
   pinned       Boolean   @default(false)
   expiresAt    DateTime? @db.Timestamptz(6)
   deletedAt    DateTime? @db.Timestamptz(6)
   createdAt    DateTime  @default(now()) @db.Timestamptz(6)
 
-  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  producedBy Job?       @relation("JobOutputs", fields: [jobId], references: [id], onDelete: SetNull)
-  inputOf    JobInput[]
+  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  producedBy   Job?        @relation("JobOutputs", fields: [jobId], references: [id], onDelete: SetNull)
+  inputOf      JobInput[]
+  sourceFile   StoredFile? @relation("FileDerivatives", fields: [sourceFileId], references: [id], onDelete: SetNull)
+  derivedFiles StoredFile[] @relation("FileDerivatives")
 
   @@index([expiresAt])
   @@index([jobId])
+  @@index([sourceFileId])
   @@index([userId, createdAt])
 }
 

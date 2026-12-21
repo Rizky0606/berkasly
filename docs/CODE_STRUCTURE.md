@@ -223,7 +223,7 @@ processor(job)
   4. resolve adapter → acquire HEAVY semaphore bila resourceClass = heavy
   5. adapter.run(ctx) dengan timeout & AbortSignal
   6. verify output (verify/*) → stage "verifying"
-  7. simpan output ke storage + buat StoredFile; buat preview → stage "previewing"
+  7. simpan output ke storage + buat StoredFile; buat preview image/PDF ter-downscale → stage "previewing"; preview disimpan sebagai `StoredFile(PREVIEW)` dengan `sourceFileId` agar pairing tidak bergantung urutan array
   8. status COMPLETED (+ warnings)
   catch → petakan ke AppError → status FAILED (errorCode, pesan aman)
   finally → hapus workDir, lepas semaphore

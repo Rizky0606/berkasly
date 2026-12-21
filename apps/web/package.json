@@ -5,10 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "next build --webpack",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@berkasly/core": "workspace:*",
+    "@berkasly/db": "workspace:*",
+    "@node-rs/argon2": "2.2.2",
     "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1"
