@@ -301,7 +301,7 @@ Cara membaca:
 
 ### M4-02 Audit keamanan (M)
 - [ ] Semua butir `SECURITY.md` §6 lulus dan terbukti (tangkapan perintah/hasil di catatan). Network (termasuk Oracle Security List), auth-cookie, upload spoof, ZIP, dan preview sudah terbukti; Gitleaks CI, backup/restore, dan disk alert masih terbuka.
-- [ ] `gitleaks` dan `pnpm audit` berjalan di CI. Workflow sudah dikonfigurasi; belum ada hasil eksekusi CI pada sesi ini.
+- [x] `gitleaks` dan `pnpm audit` berjalan di CI. CI run #3 (commit `11be7d2`, PR #3) SUCCESS: https://github.com/Rizky0606/berkasly/actions/runs/50766139948 — step `Secret scan` (gitleaks v8.24.2) dan `Dependency audit` (`pnpm audit --audit-level high`) lulus, bersama lint/typecheck/build/test/test:security (319 test). Dua run sebelumnya gagal pada step Test karena artefak `.js` hasil kompilasi ikut ter-commit dan menimpa sumber TS; sudah dibersihkan di `11be7d2`.
 - [x] Test keamanan `TESTING.md` §4 otomatis di CI. `pnpm test:security` lulus lokal dan workflow menjalankannya sebagai langkah terpisah.
 
 ### M4-03 Backup & restore DB (S)
