@@ -74,6 +74,10 @@ jobs:
       - name: Start Compose profile test
         run: |
           docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis gotenberg web worker
+          if ! docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml port web 3000 | grep -Fxq '127.0.0.1:3100'; then
+            echo 'Expected web to publish 127.0.0.1:3100; Compose did not report the port mapping.' >&2
+            exit 1
+          fi
       - name: Migrate test database
         run: |
           docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'

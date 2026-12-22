@@ -8,6 +8,8 @@
 services:
   web:
     profiles: ["test"]
+    # Docker omits published ports for services attached only to internal networks.
+    networks: [internal, e2e-host]
     ports:
       - "127.0.0.1:3100:3000"
     environment:
@@ -20,6 +22,7 @@ services:
 
   postgres:
     profiles: ["test"]
+    networks: [internal, e2e-host]
     environment:
       POSTGRES_DB: berkasly_test
     ports:
@@ -30,3 +33,6 @@ services:
 
   gotenberg:
     profiles: ["test"]
+
+networks:
+  e2e-host: {}
