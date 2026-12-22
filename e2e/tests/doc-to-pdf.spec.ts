@@ -27,13 +27,28 @@ test.describe.serial('M4-05 alur utama: login → upload → DOCX→PDF → prev
 
     // Download verified over authenticated API.
     const archiveUrl = '/api/jobs/' + page.url().split('/jobs/')[1] + '/archive';
-    const download = await page.request.get(archiveUrl);
-    if (!download.ok()) {
-      const contentType = download.headers()['content-type'] ?? '(missing)';
-      const body = (await download.text()).slice(0, 1000);
-      throw new Error(`Archive request ${archiveUrl} failed: HTTP ${download.status()} (${contentType})\n${body}`);
+    const download = await page.evaluate(async (url) => {
+      const response = await fetch(url);
+      const contentType = response.headers.get('content-type') ?? '(missing)';
+      if (!response.ok) {
+        return { ok: false, status: response.status, contentType, body: (await response.text()).slice(0, 1000) };
+      }
+      let size = 0;
+      const reader = response.body?.getReader();
+      if (reader) {
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          size += chunk.value.byteLength;
+        }
+      }
+      return { ok: true, status: response.status, contentType, size };
+    }, archiveUrl);
+    if (!download.ok) {
+      throw new Error(`Archive request ${archiveUrl} failed: HTTP ${download.status} (${download.contentType})\n${download.body}`);
     }
-    expect(download.headers()['content-type']).toContain('zip');
+    expect(download.contentType).toContain('zip');
+    expect(download.size).toBeGreaterThan(0);
 
     // Pin input file from history, then delete the job.
     await page.goto('/history');
