@@ -121,8 +121,14 @@ Worker image tuning memakai `SHARP_CONCURRENCY=2` dan `SHARP_CACHE_MEMORY_MB=100
 Backup harian memakai systemd timer (unit di `infra/systemd/`):
 
 ```bash
-sudo cp infra/systemd/berkasly-backup-{service,timer} /etc/systemd/system/
+sudo install -m 0644 infra/systemd/berkasly-backup.service infra/systemd/berkasly-backup.timer /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now berkasly-backup.timer
+sudo systemctl start berkasly-backup.service
+sudo systemctl status berkasly-backup.timer --no-pager
+sudo systemctl show berkasly-backup.timer -p NextElapseUSecRealtime --value
+sudo ls -lh /var/backups/berkasly/*.dump.gz
+sudo gzip -t /var/backups/berkasly/<arsip-terbaru>.dump.gz
+gzip -dc /var/backups/berkasly/<arsip-terbaru>.dump.gz | sudo docker compose --env-file .env -f docker-compose.yml exec -T postgres pg_restore --list
 ```
 
 Arsip tersimpan di `/var/backups/berkasly/berkasly-<UTC>.dump.gz` dengan retensi 7 hari (dihapus otomatis). Jalankan manual: `sudo bash infra/scripts/backup-db.sh .env docker-compose.yml /var/backups/berkasly`.
@@ -138,6 +144,10 @@ docker compose -f docker-compose.yml up -d
 `restore-db.sh` melakukan: integritas gzip → konfirmasi interaktif (ketik nama DB) → `pg_restore --clean --if-exists` dari stdin → baseline `_prisma_migrations` (`pg_dump` tidak menyertakan tabel itu) → `prisma migrate deploy` → cetak instruksi start ulang.
 
 **Uji restore** (M4-03, VPS 2026-12-21): backup menghasilkan arsip 5.257 byte; `pg_restore --list` memuat 6 tabel + TABLE DATA; restore penuh dijalankan pada deployment aktif setelah `stop web worker`, `_prisma_migrations` dibaseline ulang dari nol, `migrate deploy` melaporkan *No pending migrations*, stack `up -d` kembali 6/6 healthy dan `GET /api/health` → `{"status":"ok"}` dengan data (1 user, 4 StoredFile) utuh.
+
+**Uji restore terpisah** (2026-12-21): `infra/scripts/restore-db.sh` dijalankan terhadap arsip manual yang sama pada project Compose temporer dengan PostgreSQL 16.10 baru, terisolasi dari database production. Script memvalidasi gzip, memulihkan dump, membaseline dua migration, dan menjalankan `prisma migrate deploy` (*No pending migrations*); hasil berisi 1 user, 4 StoredFile, 1 Job, serta 2 migration yang selesai. Project/volume sementara dibersihkan setelah uji.
+
+**Status backup terjadwal VPS** (2026-12-22): `berkasly-backup.timer` aktif sejak 2026-12-21, dan service backup terakhir sukses pada 2026-12-21 23:49 UTC. Arsip pra-rollout `berkasly-20261221T234942Z.dump.gz` (5.745 byte) lulus `gzip -t` dan `pg_restore --list`; arsip ini juga tersedia untuk prosedur restore.
 
 **Salinan di luar VPS (opsional, default off):** bila diaktifkan, sinkronkan arsip dengan `rclone` ke penyimpanan pribadi dan enkripsi di sisi klien:
 
@@ -163,6 +173,8 @@ Update image engine (Gotenberg, Ghostscript, base image): bangun ulang, jalankan
 
 **Rollback:** `git checkout <tag-sebelumnya>`, build, `up -d`. Bila migrasi tidak kompatibel mundur, pulihkan DB dari backup terakhir (rencanakan migrasi destruktif dua tahap).
 
+**Rollout M4 production (2026-12-22):** source dibangun terpisah menjadi image ARM64 dan hanya service `web`/`worker` yang direkreasi; service production lain tidak berubah. Backup pra-rollout sudah lolos `gzip -t` dan `pg_restore --list`; image sebelumnya tetap tersedia sebagai `berkasly-web:m4-predeploy-20261222` dan `berkasly-worker:m4-predeploy-20261222`. Migration additive `0003_user_settings_totp` diterapkan sebelum rollout; semua service healthy dan `/api/health` membalas 200. Route TOTP memerlukan autentikasi; halaman login memiliki field kode TOTP. Fitur tetap opt-in dan belum diaktifkan pada akun owner. CI run #15 (`9901712`) lulus pada job `quality`, tetapi job `e2e` gagal menunggu `/api/health` dan tidak menjalankan Playwright; log container CI tidak tersedia lewat endpoint publik, sehingga penyebab kegagalan belum diketahui. CI hijau untuk commit target rilis masih diperlukan.
+
 ## 8. Operasi harian
 
 ```bash
@@ -180,6 +192,8 @@ Worker mencatat tiga jenis baris JSON (pino) yang relevan untuk operasi:
 - **`Job completed`** — tiap job sukses: `jobId`, `operation`, `durationMs`, `filesTotal`, `filesCompleted`. Durasi per operasi dapat diagregasi dengan `jq 'select(.msg=="Job completed") | {op: .operation, d: .durationMs}'` lalu dihitung rata-rata/p95-nya.
 - **`Job processing failed`** — job gagal, sertai `errorCode`.
 
+**Status runtime VPS** (2026-12-22): worker M4 production mencatat `Metrics snapshot` (heavy/light queue counts, failed 24h/streak, disk, RSS, cgroup peak); sampel verifikasi menunjukkan disk host 81% dan disk worker 80% pada threshold 80%. Relay Telegram production sehat dan hanya dipublish pada `127.0.0.1:12781`; Telegram Bot API mengembalikan `ok: true` untuk test relay, worker bearer route, dan host disk-script, dan owner mengonfirmasi pesan-pesan itu terlihat di chat Telegram. Worker tetap tidak memiliki internet egress umum; backup image `berkasly-worker:m4-pre-alerts-20261222` tersedia. `berkasly-disk-alert.timer` aktif tiap 10 menit dan systemd service memakai script baru. Pemeriksaan pada 2026-12-22 tidak menemukan job `COMPLETED` di query database satu jam terakhir maupun baris `Job completed` di log worker 24 jam terakhir; belum ada `durationMs` production yang dapat diverifikasi secara runtime. Snapshot membuktikan metrik berjalan, bukan job selesai.
+
 Contoh filter:
 
 ```bash
@@ -189,14 +203,39 @@ docker compose -f docker-compose.yml logs --tail=5000 worker 2>/dev/null | jq -c
 
 ### 8.2 Alert disk dan job gagal beruntun (M4-04)
 
-Dua jalur alert, keduanya menekan `ALERT_WEBHOOK_URL` (JSON `{content, text}` — kompatibel Discord/Uptime Kuma/gateway Telegram). Kosong = alert mati.
+Alert eksternal memakai relay Telegram terautentikasi; alert worker yang tetap aktif di-debounce satu kali per jam per jenis; timer disk host juga memiliki debounce satu jam. Relay berada pada `alert-link` (worker ↔ relay) dan `alert-egress` (relay ↔ Telegram); worker tetap tanpa internet egress. Port relay dipublish hanya ke loopback host `127.0.0.1:12781`, bukan ke interface jaringan. Pada 2026-12-22, test relay, worker bearer, dan host disk-script semuanya diterima Telegram Bot API; owner mengonfirmasi pesan-pesan tersebut terlihat di chat Telegram.
+
+- **Bot Telegram**: simpan `TELEGRAM_BOT_TOKEN` dan `TELEGRAM_CHAT_ID` di `.telegram-relay.env` terpisah, permission `0600`; jangan taruh token bot di `.env`, repo, atau log.
+- **Autentikasi relay**: `ALERT_WEBHOOK_TOKEN` di `.env` harus berupa rahasia acak minimal 32 karakter. Nilai yang sama dipakai worker dan script disk host; relay menerimanya sebagai bearer token.
+- **Worker**: set `ALERT_WEBHOOK_URL=http://alert-relay:8080/alert` dan mulai profil `alerts` bersama stack.
+- **Disk host**: set `ALERT_HOST_WEBHOOK_URL=http://127.0.0.1:12781/alert`; script mempertahankan debounce satu jam.
+
+Contoh setup di VPS (isi nilai rahasia secara interaktif; jangan masukkan token ke command history):
+
+```bash
+cd /home/ubuntu/berkasly-m4-01
+touch .telegram-relay.env && chmod 0600 .telegram-relay.env
+${EDITOR:-vi} .telegram-relay.env  # TELEGRAM_BOT_TOKEN=... dan TELEGRAM_CHAT_ID=...
+# Buat ALERT_WEBHOOK_TOKEN acak (openssl rand -hex 32), lalu tambahkan token, ALERT_WEBHOOK_URL, dan ALERT_HOST_WEBHOOK_URL ke .env dengan editor aman.
+# ALERT_WEBHOOK_URL=http://alert-relay:8080/alert
+# ALERT_HOST_WEBHOOK_URL=http://127.0.0.1:12781/alert
+# Setelah delivery teruji, systemd timer disk tetap memakai debounce satu jam.
+docker compose --profile alerts up -d alert-relay
+# Setelah relay healthy dan disk terverifikasi di bawah ambang, deploy worker config tanpa membangun ulang image aplikasi:
+docker compose --profile alerts up -d --no-build --no-deps alert-relay worker
+```
+
+Rotasi token relay di `.env` memerlukan recreate worker dan relay; rotasi bot token hanya memerlukan recreate relay. Gunakan endpoint `/health` hanya untuk status proses, bukan bukti pesan terkirim. Konfirmasi delivery lewat respons relay dan Telegram client sebelum menandai alert eksternal aktif.
 
 - **Disk**: `infra/scripts/disk-alert.sh` (systemd timer `berkasly-disk-alert.timer`, tiap 10 menit) — `df` pada `/var/lib/docker`; alert bila `DISK_ALERT_PCT` (default 80) terlampaui, debounce 1 alert/jam.
 - **Job gagal beruntun**: worker menghitung `failedStreak` pada snapshot metrik; alert bila ≥ `ALERT_CONSECUTIVE_FAILURES` (default 3).
 
 ```bash
-sudo cp infra/systemd/berkasly-disk-alert-{service,timer} /etc/systemd/system/
+sudo install -m 0644 infra/systemd/berkasly-disk-alert.service infra/systemd/berkasly-disk-alert.timer /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now berkasly-disk-alert.timer
+sudo systemctl start berkasly-disk-alert.service
+sudo systemctl status berkasly-disk-alert.timer --no-pager
+sudo journalctl -u berkasly-disk-alert.service --since today --no-pager
 ```
 
 ## 9. Runbook insiden umum

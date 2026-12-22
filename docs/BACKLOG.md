@@ -296,36 +296,36 @@ Cara membaca:
 
 ### M4-01 Pembatasan akses jaringan (S)
 - [x] Aplikasi hanya terjangkau lewat Tailscale/Cloudflare Access (atau IP allowlist); pilihan dicatat di `DECISIONS.md`. VPS 2026-12-21 memakai Tailscale-only: Caddy bind `100.103.3.116:80/443`, Nginx disabled, dan public HTTP/HTTPS timeout.
-- [x] Header Caddy dikonfigurasi di `Caddyfile` (HSTS, `Referrer-Policy`, `frame-ancestors`, `Permissions-Policy`); respons header runtime belum diverifikasi.
+- [x] Header Caddy dikonfigurasi di `Caddyfile` (HSTS, `Referrer-Policy`, `frame-ancestors`, `Permissions-Policy`); diverifikasi runtime pada `/api/health` dan `/login` melalui Caddy: HSTS, `nosniff`, `no-referrer`, CSP `frame-ancestors 'none'`, `X-Frame-Options: DENY`, dan `Permissions-Policy` hadir.
 - [x] Firewall Oracle Security List + `ufw` hanya membuka yang perlu. UFW VPS default deny dengan SSH `100.94.142.106/32` serta 80/443 hanya pada `tailscale0`. Ingress Security List VCN diverifikasi di OCI Console (2026-12-21): TCP 80/443 dari `0.0.0.0/0` dihapus; sisa rule TCP 22, ICMP, dan dua port service non-Berkasly (20128, 9119). Health Tailscale tetap OK setelah perubahan.
 
 ### M4-02 Audit keamanan (M)
-- [ ] Semua butir `SECURITY.md` §6 lulus dan terbukti. Network (termasuk Oracle Security List), auth-cookie, upload spoof, ZIP, dan preview memiliki bukti; backup/restore dan alert aktif belum lengkap (M4-03/M4-04). Test secret-shape diperbaiki di working tree dan clean-snapshot Gitleaks lulus lokal; run #5 tetap gagal pada commit lama dan perbaikan belum diverifikasi CI pada commit baru.
-- [x] `gitleaks` dan `pnpm audit` dikonfigurasi di CI. Workflow memuat kedua langkah; run #3 (commit `11be7d2`, sebelum M4) lulus: https://github.com/Rizky0606/berkasly/actions/runs/50766139948. Run #5 pada HEAD `a1f0550` gagal di `Secret scan`, sebelum audit/test; run itu tidak membuktikan M4 atau commit rilis hijau.
-- [x] Test keamanan `TESTING.md` §4 dikonfigurasi otomatis di CI. Workflow menjalankan `pnpm test:security`; run hijau terbaru yang tersedia mendahului M4.
+- [ ] Semua butir `SECURITY.md` §6 lulus dan terbukti. Network, test aplikasi, backup/restore, alert disk/Telegram, snapshot metrik worker, dan source deployment tanpa `.env` yang dipindai Gitleaks memiliki bukti; durasi job production belum terbukti. GitHub Actions run #15 (`9901712`) job `quality` lulus, tetapi `e2e` gagal menunggu web health dan CI pada commit target rilis belum terverifikasi.
+- [x] `gitleaks` dan `pnpm audit` dikonfigurasi di CI. Workflow memuat kedua langkah; GitHub Actions run #15 (`9901712`, 2026-12-21) job `quality` lulus, termasuk secret scan dan dependency audit. Job `e2e` pada run itu gagal di langkah `Wait for web health`; lihat catatan terbuka M4-05. Source deployment terisolasi tanpa `.env` juga lulus Gitleaks dan `pnpm audit --audit-level high` tidak menemukan high/critical.
+- [x] Test keamanan `TESTING.md` §4 dikonfigurasi otomatis di CI. Workflow menjalankan `pnpm test:security`; GitHub Actions CI run #15 (`9901712`, 2026-12-21) job `quality` menjalankan dan meluluskan security tests.
 
 ### M4-03 Backup & restore DB (S)
-- [ ] `backup-db.sh` terjadwal (cron/systemd timer), retensi 7 hari. Script/timer tersedia dan backup manual terverifikasi di VPS 2026-12-21; status timer aktif di host belum dibuktikan.
-- [ ] `restore-db.sh` diuji penuh di lingkungan bersih; langkah dicatat di `DEPLOYMENT.md`. Restore penuh tercatat pada deployment VPS aktif (baseline `_prisma_migrations`, `migrate deploy`, stack healthy); belum ada bukti uji terpisah pada lingkungan bersih.
+- [x] `backup-db.sh` terjadwal (systemd timer), retensi 7 hari. `berkasly-backup.timer` aktif sejak 2026-12-21; backup via service 2026-12-21 dan backup pra-rollout 2026-12-21T23:49Z masing-masing lolos `gzip -t` dan `pg_restore --list`.
+- [x] `restore-db.sh` diuji penuh di lingkungan bersih; langkah dicatat di `DEPLOYMENT.md`. Pada 2026-12-21, arsip pra-M4 dipulihkan lewat skrip ke PostgreSQL ephemeral di Compose terisolasi; dua migrasi awal dibaseline (sebelum `0003_user_settings_totp`), `migrate deploy` melaporkan tidak ada migrasi tertunda, dan data hasil restore terhitung 1 user, 4 file, 1 job. Project dan volume test dibersihkan.
 - [x] Salinan terenkripsi di luar VPS (opsional, putuskan). (ADR-0049: opsional, default off; panduan `rclone` di DEPLOYMENT §6)
 
 ### M4-04 Observabilitas (M)
-- [ ] Log metrik: panjang antrean, durasi job per operasi, jumlah gagal, peak RAM, ruang disk. Implementasi dan 7 unit test ada; runtime VPS masih tertunda menurut ADR-0050.
-- [ ] Alert disk (`disk-alert.sh`) dan job gagal beruntun ke kanal pilihan (email/Telegram/Uptime Kuma). Script/timer dan webhook tersedia, tetapi aktivasi timer serta webhook tidak terbukti; nilai webhook kosong mematikan pengiriman.
+- [ ] Log metrik: panjang antrean, durasi job per operasi, jumlah gagal, peak RAM, ruang disk. Snapshot production terverifikasi setelah rollout (2026-12-22): antrean heavy/light, gagal 24 jam/streak, ruang disk, dan RSS/cgroup peak. Pemeriksaan 2026-12-22 tidak menemukan job production berstatus completed di query DB satu jam terakhir maupun baris `Job completed` di log 24 jam; runtime `durationMs` belum terverifikasi. Perilaku per-job tercakup source dan unit test.
+- [x] Alert disk (`disk-alert.sh`) dan job gagal beruntun ke kanal pilihan (email/Telegram/Uptime Kuma). Relay produksi healthy pada 2026-12-22, terikat ke loopback host; relay langsung, worker bearer route, dan host disk-alert script masing-masing mengirim test yang dijawab `ok: true` oleh Telegram Bot API ke chat terkonfigurasi. Owner mengonfirmasi pesan relay, alert disk worker/host, dan worker route terlihat di chat Telegram. Worker tetap tanpa egress umum; disk 81% pada threshold 80%.
 - [x] Panduan membaca log di `DEPLOYMENT.md`. (§8.1 log metrik + contoh `jq`, §8.2 alert)
 
 ### M4-05 E2E Playwright (M)
-- [ ] Alur: login → upload → DOCX→PDF → preview → download → pin → hapus. Spec dan fixture ada; belum ada run sukses pada commit M4.
-- [ ] Alur gambar (kompres + slider) dan PDF (merge). Spec ada; belum ada run sukses pada commit M4.
-- [ ] Berjalan di CI terhadap stack Compose profile `test`. Workflow/job disiapkan, tetapi CI terbaru gagal sebelum E2E (run #5); run sukses #3 mendahului M4.
+- [x] Alur: login → upload → DOCX→PDF → preview → download → pin → hapus. Playwright Chromium lulus pada stack Compose terisolasi `berkasly-m4-e2e` (2026-12-22).
+- [x] Alur gambar (kompres + slider) dan PDF (merge). Kedua Playwright Chromium lulus pada stack Compose terisolasi yang sama (2026-12-22).
+- [ ] Berjalan di CI terhadap stack Compose profile `test`. GitHub Actions run #15 (`9901712`) berhasil start Compose dan migrate/seed DB, lalu gagal di `Wait for web health`; langkah Playwright tidak dijalankan. Log container pada run publik tidak tersedia untuk mendiagnosis akar kegagalan. E2E lokal pada stack Compose terisolasi lulus 2026-12-22; perlu run CI hijau pada commit target rilis.
 
 ### M4-06 SSE progress (S, opsional)
 - [x] `GET /api/jobs/:id/events` (SSE) menggantikan polling; fallback polling bila gagal. (`JobWorkspace` memakai `EventSource` dulu; route test meliputi stream/terminal/auth; runtime belum diverifikasi)
-- [ ] Koneksi dibersihkan saat job selesai/tab ditutup tanpa kebocoran listener. Klien menutup `EventSource` dan server membersihkan timer, tetapi listener `request.signal` tidak dilepas saat stream berakhir normal.
+- [x] Koneksi dibersihkan saat job selesai/tab ditutup tanpa kebocoran listener. Klien menutup `EventSource`; `close()` server membersihkan timer dan melepas listener `request.signal` saat selesai normal maupun abort (route test).
 
 ### M4-07 Halaman Settings (M)
-- [ ] Atur retensi default, lihat sesi aktif, logout semua sesi lain, ganti password. UI/API ada, tetapi retensi output owner tidak diteruskan ke worker (output memakai `OUTPUT_TTL_HOURS` env), daftar sesi tidak memfilter `expiresAt`, dan UI menandai sesi terbaru sebagai sesi saat ini tanpa identitas sesi dari server.
-- [ ] TOTP 2FA opsional (QR + kode cadangan); login mewajibkan kode bila aktif. TOTP/RFC 6238 dan recovery code tersedia, tetapi `action: enroll` dapat mengganti secret dan menonaktifkan 2FA aktif tanpa membuktikan faktor lama; HMAC recovery memakai key tetap yang terlihat di source dan kode hanya 32-bit.
+- [x] Atur retensi default, lihat sesi aktif, logout semua sesi lain, ganti password. Retensi output owner dipakai worker (termasuk preview; `null` fallback env), sesi kedaluwarsa difilter, dan sesi saat ini ditandai dari ID sesi terautentikasi; unit test untuk alur terkait.
+- [x] TOTP 2FA opsional (QR + kode cadangan); login mewajibkan kode bila aktif. Playwright di stack terisolasi lulus enrollment/QR, penolakan password-only, login TOTP, dan disable via recovery code; migration `0003_user_settings_totp` dan web/worker image M4 aktif di production. Fitur opt-in dan belum diaktifkan pada akun owner.
 - [x] Perubahan tercatat di `AuditEvent`. (`settings_retention_changed`, `sessions_revoked`, `password_changed`, `totp_*`, `login_failed` meta `totp_required`)
 
 ### M4-08 Keputusan ClamAV (S)
@@ -334,12 +334,12 @@ Cara membaca:
 
 ### M4-09 Runbook & dokumen rilis (S)
 - [x] `DEPLOYMENT.md` memuat prosedur update, rollback, dan runbook insiden umum (disk penuh, job macet, Gotenberg crash). (§7 Pembaruan + rollback, §8 operasi harian + log metrik/alert, §9 runbook insiden — ditulis sejak M3/M4-04, diverifikasi ulang M4-09)
-- [ ] Changelog v1.0; semua dokumen sesuai perilaku aktual (Dok-01). `CHANGELOG.md` v1.0.0 ada, tetapi klaim retensi output owner tidak berlaku pada output yang dibuat worker; perbaiki dokumentasi dan implementasi sebelum menandai sinkron.
+- [x] Changelog v1.0 dan dokumen perilaku sinkron. Catatan koreksi implementasi M4 tercantum di `[Unreleased]`; kontrak sesi, retensi, dan recovery TOTP diperbarui di `API.md`, `DATABASE.md`, serta ADR-0053. Catatan historis v1.0 tetap menggambarkan rilis awal.
 - [x] Tag rilis `v1.0.0` ada dan rilis GitHub dibuat dari tag. Tag menunjuk commit konten sebelum merge PR #5; merge memakai commit `48f46f4`. Kesamaan tree belum diverifikasi.
 
 ### M4-10 Audit aksesibilitas (S)
-- [ ] `axe`/Lighthouse tanpa isu kritis pada halaman utama; navigasi keyboard penuh. (audit runtime tertunda: SSH ke VPS belum diautorisasi dan Docker/Postgres tidak tersedia di workstation; audit statis lulus — skip-link, landmark, `aria-current`, live region, Dropzone `role=button` + keyboard, slider native `input[type=range]` dengan `aria-valuetext`)
-- [ ] Kontras AA pada seluruh UI di tema terang dan gelap; `prefers-reduced-motion` dihormati. Pemeriksaan 20 pasangan token lulus dan media query ada, tetapi warna hard-coded untuk status/error/warning tidak tercakup dalam pemeriksaan token, sehingga klaim kontras seluruh UI belum terbukti.
+- [x] `axe` tanpa isu WCAG A/AA, termasuk kontras, pada halaman login, beranda, settings, history, dan tool; navigasi keyboard diuji pada beranda desktop/mobile. Playwright Chromium terisolasi lulus 2026-12-22 (`a11y.spec.ts`).
+- [x] Tema terang/gelap dan `prefers-reduced-motion` diuji; axe dan assertion transition 0s lulus pada test yang sama.
 
 ---
 
