@@ -89,6 +89,11 @@ def run_docx() -> dict[str, object]:
     text_parts = [paragraph.text for paragraph in document.paragraphs]
     text_parts.extend(cell.text for table in document.tables for row in table.rows for cell in row.cells)
     text = "\n".join(text_parts)
+    page_markers = [
+        f"P{page}-T{table}-R0-C0"
+        for page in range(1, source_pages + 1)
+        for table in range(1, TABLES_PER_PAGE + 1)
+    ]
     subprocess.run(
         [
             "libreoffice",
@@ -118,10 +123,9 @@ def run_docx() -> dict[str, object]:
         "page_count_basis": "LibreOffice headless PDF render of the DOCX",
         "source_table_count": EXPECTED_PAGES * TABLES_PER_PAGE,
         "output_tables": len(document.tables),
-        "page_markers_present": all(f"SYNTHETIC PAGE {page}" in text for page in range(1, source_pages + 1)),
-        "page_markers_found": [
-            f"SYNTHETIC PAGE {page}" for page in range(1, source_pages + 1) if f"SYNTHETIC PAGE {page}" in text
-        ],
+        "page_markers_present": all(marker in text for marker in page_markers),
+        "page_markers_expected": page_markers,
+        "page_markers_found": [marker for marker in page_markers if marker in text],
         "paragraph_count": len(document.paragraphs),
         "table_cell_text_samples": [
             cell.text for table in document.tables for row in table.rows for cell in row.cells if cell.text.strip()
@@ -145,6 +149,12 @@ def run_xlsx() -> dict[str, object]:
     workbook.remove(workbook.active)
     started = time.perf_counter()
     tables = camelot.read_pdf(str(INPUT), pages="all", flavor="lattice", parallel=False)
+    page_markers = [
+        f"P{page}-T{table}-R0-C0"
+        for page in range(1, source_pages + 1)
+        for table in range(1, TABLES_PER_PAGE + 1)
+    ]
+    extracted_text = "\n".join(str(cell) for table in tables for row in table.df.values.tolist() for cell in row)
     for index, table in enumerate(tables, start=1):
         sheet = workbook.create_sheet(f"P{table.page}T{index}")
         for row in table.df.values.tolist():
@@ -156,6 +166,7 @@ def run_xlsx() -> dict[str, object]:
 
     verified = load_workbook(output, read_only=True, data_only=True)
     sheet_count = len(verified.sheetnames)
+    output_text = "\n".join(str(cell.value) for sheet in verified.worksheets for row in sheet.iter_rows() for cell in row)
     verified.close()
     result = {
         "engine": "camelot-py==2.3.0 + openpyxl==3.1.5 (lattice)",
@@ -164,6 +175,10 @@ def run_xlsx() -> dict[str, object]:
         "extracted_tables": extracted_tables,
         "pages_with_tables": len({table.page for table in tables}),
         "pages_with_tables_matches": len({table.page for table in tables}) == source_pages,
+        "page_markers_present": all(marker in extracted_text for marker in page_markers),
+        "page_markers_found": [marker for marker in page_markers if marker in extracted_text],
+        "output_page_markers_present": all(marker in output_text for marker in page_markers),
+        "output_page_markers_found": [marker for marker in page_markers if marker in output_text],
         "output_sheets": sheet_count,
         "elapsed_ms": elapsed_ms,
         "container_peak_memory_bytes": peak_memory_bytes(),
@@ -191,13 +206,17 @@ def main() -> None:
     if result["output_bytes"] <= 0:
         raise RuntimeError("Conversion output is empty")
     if mode == "run-docx" and (
-        result["output_tables"] != result["expected_tables"] or not result["page_markers_present"]
+        result["output_tables"] != result["expected_tables"]
+        or not result["page_markers_present"]
+        or not result["page_count_matches"]
     ):
         raise RuntimeError("DOCX contents or table count differs from the synthetic source")
     if mode == "run-xlsx" and (
         result["extracted_tables"] != result["expected_tables"]
         or result["output_sheets"] != result["expected_tables"]
         or not result["pages_with_tables_matches"]
+        or not result["page_markers_present"]
+        or not result["output_page_markers_present"]
     ):
         raise RuntimeError("XLSX table/sheet count differs from the synthetic source")
 
