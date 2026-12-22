@@ -1,0 +1,61 @@
+name: M5-03 PDF export ARM64 benchmark
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/m5-03-arm64.yml'
+      - 'tools/bench/m5-03/**'
+    types:
+      - opened
+      - synchronize
+      - reopened
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Verify ARM64 runner and Docker
+        run: |
+          test "$(uname -m)" = aarch64
+          test "$(docker info --format '{{.OSType}}/{{.Architecture}}')" = linux/aarch64
+      - name: Generate synthetic three-page PDF
+        run: |
+          python3 -m pip install --disable-pip-version-check reportlab==5.2.0
+          python3 tools/bench/m5-03/benchmark.py generate "$RUNNER_TEMP/m5-03/input/input.pdf"
+          test -s "$RUNNER_TEMP/m5-03/input/input.pdf"
+          mkdir -m 0777 -p "$RUNNER_TEMP/m5-03/output"
+      - name: Build isolated engine images
+        run: |
+          docker build --pull -f tools/bench/m5-03/Dockerfile-docx -t berkasly-m5-03-docx:bench tools/bench/m5-03
+          docker build --pull -f tools/bench/m5-03/Dockerfile-xlsx -t berkasly-m5-03-xlsx:bench tools/bench/m5-03
+      - name: Report candidate image sizes
+        run: |
+          docker image inspect berkasly-m5-03-docx:bench berkasly-m5-03-xlsx:bench --format '{{.RepoTags}} {{.Size}}' | tee "$RUNNER_TEMP/m5-03/output/image-sizes.txt"
+          cat "$RUNNER_TEMP/m5-03/output/image-sizes.txt" >> "$GITHUB_STEP_SUMMARY"
+      - name: Benchmark candidates without network access
+        run: |
+          docker run --rm --network none --cpus=1 --memory=3g --memory-swap=3g --pids-limit=128 \
+            --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=512m,uid=10001,gid=10001 \
+            -v "$RUNNER_TEMP/m5-03/input:/input:ro" \
+            -v "$RUNNER_TEMP/m5-03/output:/results:rw" \
+            berkasly-m5-03-docx:bench
+          docker run --rm --network none --cpus=1 --memory=3g --memory-swap=3g --pids-limit=128 \
+            --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=512m,uid=10001,gid=10001 \
+            -v "$RUNNER_TEMP/m5-03/input:/input:ro" \
+            -v "$RUNNER_TEMP/m5-03/output:/results:rw" \
+            berkasly-m5-03-xlsx:bench
+      - name: Upload synthetic benchmark measurements
+        uses: actions/upload-artifact@v4
+        with:
+          name: m5-03-arm64-benchmark
+          path: ${{ runner.temp }}/m5-03/output/*.json
+          if-no-files-found: error
+          retention-days: 7
