@@ -26,8 +26,13 @@ test.describe.serial('M4-05 alur utama: login → upload → DOCX→PDF → prev
     await expect(page.getByText('Preview PDF', { exact: true })).toBeVisible();
 
     // Download verified over authenticated API.
-    const download = await page.request.get('/api/jobs/' + page.url().split('/jobs/')[1] + '/archive');
-    expect(download.ok()).toBeTruthy();
+    const archiveUrl = '/api/jobs/' + page.url().split('/jobs/')[1] + '/archive';
+    const download = await page.request.get(archiveUrl);
+    if (!download.ok()) {
+      const contentType = download.headers()['content-type'] ?? '(missing)';
+      const body = (await download.text()).slice(0, 1000);
+      throw new Error(`Archive request ${archiveUrl} failed: HTTP ${download.status()} (${contentType})\n${body}`);
+    }
     expect(download.headers()['content-type']).toContain('zip');
 
     // Pin input file from history, then delete the job.
