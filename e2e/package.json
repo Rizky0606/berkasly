@@ -9,7 +9,7 @@
   "devDependencies": {
     "@axe-core/playwright": "4.11.0",
     "@node-rs/argon2": "2.2.2",
-    "@playwright/test": "1.57.0",
+    "@playwright/test": "1.60.0",
     "pg": "8.16.3"
   }
 }
