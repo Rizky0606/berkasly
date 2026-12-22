@@ -2,11 +2,6 @@ import { createRequire } from 'node:module';
 import { accessSync, constants } from 'node:fs';
 import { delimiter } from 'node:path';
 
-if (process.arch !== 'arm64') {
-  process.stderr.write(`Expected arm64 runtime, got ${process.arch}\n`);
-  process.exit(1);
-}
-
 const pathDirectories = (process.env.PATH ?? '').split(delimiter);
 const requiredBinaries = ['gs', 'qpdf', 'pdftoppm', 'pdfinfo', 'heif-convert'];
 const missingBinaries = requiredBinaries.filter((binary) => {
