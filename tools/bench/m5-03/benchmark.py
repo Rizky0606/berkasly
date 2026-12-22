@@ -119,6 +119,13 @@ def run_docx() -> dict[str, object]:
         "source_table_count": EXPECTED_PAGES * TABLES_PER_PAGE,
         "output_tables": len(document.tables),
         "page_markers_present": all(f"SYNTHETIC PAGE {page}" in text for page in range(1, source_pages + 1)),
+        "page_markers_found": [
+            f"SYNTHETIC PAGE {page}" for page in range(1, source_pages + 1) if f"SYNTHETIC PAGE {page}" in text
+        ],
+        "paragraph_count": len(document.paragraphs),
+        "table_cell_text_samples": [
+            cell.text for table in document.tables for row in table.rows for cell in row.cells if cell.text.strip()
+        ][:24],
         "elapsed_ms": elapsed_ms,
         "peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * 1024,
         "output_bytes": output.stat().st_size,

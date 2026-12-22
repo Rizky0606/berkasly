@@ -42,20 +42,27 @@ jobs:
           cat "$RUNNER_TEMP/m5-03/output/image-sizes.txt" >> "$GITHUB_STEP_SUMMARY"
       - name: Benchmark candidates without network access
         run: |
+          set +e
           docker run --rm --network none --cpus=1 --memory=3g --memory-swap=3g --pids-limit=128 \
             --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=512m,uid=10001,gid=10001 \
             -v "$RUNNER_TEMP/m5-03/input:/input:ro" \
             -v "$RUNNER_TEMP/m5-03/output:/results:rw" \
             berkasly-m5-03-docx:bench
+          docx_status=$?
           docker run --rm --network none --cpus=1 --memory=3g --memory-swap=3g --pids-limit=128 \
             --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=512m,uid=10001,gid=10001 \
             -v "$RUNNER_TEMP/m5-03/input:/input:ro" \
             -v "$RUNNER_TEMP/m5-03/output:/results:rw" \
             berkasly-m5-03-xlsx:bench
+          xlsx_status=$?
+          test "$docx_status" -eq 0 && test "$xlsx_status" -eq 0
       - name: Upload synthetic benchmark measurements
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: m5-03-arm64-benchmark
-          path: ${{ runner.temp }}/m5-03/output/*.json
-          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/m5-03/output/*.json
+            ${{ runner.temp }}/m5-03/output/image-sizes.txt
+          if-no-files-found: warn
           retention-days: 7
