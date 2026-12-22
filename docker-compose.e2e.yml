@@ -17,6 +17,8 @@ services:
 
   web:
     profiles: ["test"]
+    # Docker omits published ports for services attached only to internal networks.
+    networks: [internal, e2e-host]
     depends_on:
       storage-init:
         condition: service_completed_successfully
@@ -45,3 +47,6 @@ services:
 
   gotenberg:
     profiles: ["test"]
+
+networks:
+  e2e-host: {}

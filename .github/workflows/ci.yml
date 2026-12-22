@@ -81,6 +81,10 @@ jobs:
       - name: Start Compose profile test
         run: |
           docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis web
+          if ! docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml port web 3000 | grep -Fxq '127.0.0.1:3100'; then
+            echo 'Expected web to publish 127.0.0.1:3100; Compose did not report the port mapping.' >&2
+            exit 1
+          fi
       - name: Wait for web health
         run: |
           for i in $(seq 1 60); do
