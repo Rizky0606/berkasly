@@ -80,10 +80,20 @@ jobs:
               .env.example > .env
       - name: Start Compose profile test
         run: |
-          docker compose --profile test -p berkasly-e2e -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis gotenberg web
+          docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis web
+      - name: Wait for web health
+        run: |
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3100/api/health >/dev/null 2>&1; then echo healthy; exit 0; fi
+            sleep 2
+          done
+          docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml ps -a
+          docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml logs --no-color --tail=100 web postgres redis
+          docker inspect "$(docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml ps -q web)" --format '{{json .State}}'
+          exit 1
       - name: Migrate test database
         run: |
-          docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
+          docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml run --no-deps --build --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
       - name: Seed owner
         run: |
           password_hash="$E2E_OWNER_PASSWORD_HASH"
@@ -99,17 +109,10 @@ jobs:
             "totpEnabled" = false,
             "totpRecoveryHashes" = NULL;
           SQL
+      - name: Verify web health after migration and seed
+        run: curl -fsS http://127.0.0.1:3100/api/health >/dev/null
       - name: Start worker
-        run: docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml up -d worker
-      - name: Wait for web health
-        run: |
-          for i in $(seq 1 60); do
-            if curl -fsS http://127.0.0.1:3100/api/health >/dev/null 2>&1; then echo healthy; exit 0; fi
-            sleep 2
-          done
-          docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml ps -a
-          docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml logs --no-color --tail=100 web worker postgres redis gotenberg
-          exit 1
+        run: docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml up -d --build --wait --wait-timeout 180 worker
       - name: Install Playwright browser
         run: |
           cd e2e
