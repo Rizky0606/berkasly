@@ -86,7 +86,9 @@ def run_docx() -> dict[str, object]:
     elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
 
     document = Document(str(output))
-    text = "\n".join(paragraph.text for paragraph in document.paragraphs)
+    text_parts = [paragraph.text for paragraph in document.paragraphs]
+    text_parts.extend(cell.text for table in document.tables for row in table.rows for cell in row.cells)
+    text = "\n".join(text_parts)
     subprocess.run(
         [
             "libreoffice",
