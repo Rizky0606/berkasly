@@ -54,6 +54,7 @@ describe('loadConfig', () => {
     expect(config.HEIF_ENABLED).toBe(false);
     expect(config.SHARP_CONCURRENCY).toBe(2);
     expect(config.SHARP_CACHE_MEMORY_MB).toBe(100);
+    expect(config.ALERT_WEBHOOK_TOKEN).toBe('');
   });
 
   it('uses safe defaults for optional runtime settings', () => {
@@ -83,6 +84,24 @@ describe('loadConfig', () => {
     const config = loadConfig({ ...VALID_ENV, OWNER_PASSWORD_HASH: `'${VALID_ENV.OWNER_PASSWORD_HASH}'` });
 
     expect(config.OWNER_PASSWORD_HASH).toBe(VALID_ENV.OWNER_PASSWORD_HASH);
+  });
+
+  it('accepts a URL-safe relay bearer token of at least 32 characters', () => {
+    const token = 'ab'.repeat(20);
+    expect(loadConfig({ ...VALID_ENV, ALERT_WEBHOOK_TOKEN: token }).ALERT_WEBHOOK_TOKEN).toBe(token);
+  });
+
+  it('rejects a weak relay token without exposing its value', () => {
+    const weakToken = 'relay-secret';
+    try {
+      loadConfig({ ...VALID_ENV, ALERT_WEBHOOK_TOKEN: weakToken });
+      expect.fail('loadConfig should reject a weak relay token');
+    } catch (error) {
+      expect(isAppError(error)).toBe(true);
+      if (!isAppError(error)) throw error;
+      expect(error.message).toContain('ALERT_WEBHOOK_TOKEN');
+      expect(error.message).not.toContain(weakToken);
+    }
   });
 
   it('fails with field names and no secret values when env is invalid', () => {

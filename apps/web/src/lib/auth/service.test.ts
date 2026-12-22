@@ -18,17 +18,44 @@ const config = {
 };
 
 function databaseFor(user: { id: string; email: string; passwordHash: string } | null, totp: { totpSecret: string | null; totpEnabled: boolean; totpRecoveryHashes: unknown } = { totpSecret: null, totpEnabled: false, totpRecoveryHashes: null }) {
+  let storedUser = user === null ? null : { ...user, ...totp };
+  const userDelegate = {
+      findUnique: vi.fn().mockImplementation(async () => storedUser),
+      updateMany: vi.fn().mockImplementation(async ({ where, data }: {
+        where: { id: string; totpEnabled: boolean; totpRecoveryHashes: { equals: string[] } };
+        data: { totpRecoveryHashes: string[] };
+      }) => {
+        const hashes = storedUser?.totpRecoveryHashes;
+        const matches = storedUser !== null
+          && storedUser.id === where.id
+          && storedUser.totpEnabled === where.totpEnabled
+          && Array.isArray(hashes)
+          && JSON.stringify(hashes) === JSON.stringify(where.totpRecoveryHashes.equals);
+        if (!matches || storedUser === null) return { count: 0 };
+        storedUser = { ...storedUser, ...data };
+        return { count: 1 };
+      })
+  };
+  const sessionDelegate = {
+    create: vi.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: 'session-id', ...data })),
+    findUnique: vi.fn(),
+    deleteMany: vi.fn()
+  };
+  const auditEventDelegate = { create: vi.fn() };
   return {
-    user: {
-      findUnique: vi.fn().mockResolvedValue(user === null ? null : { ...user, ...totp }),
-      update: vi.fn()
-    },
-    session: {
-      create: vi.fn().mockImplementation(async ({ data }: { data: Record<string, unknown> }) => ({ id: 'session-id', ...data })),
-      findUnique: vi.fn(),
-      deleteMany: vi.fn()
-    },
-    auditEvent: { create: vi.fn() }
+    user: userDelegate,
+    session: sessionDelegate,
+    auditEvent: auditEventDelegate,
+    $transaction: vi.fn(async <T>(operation: (transaction: { user: typeof userDelegate; session: typeof sessionDelegate; auditEvent: typeof auditEventDelegate }) => Promise<T>) => {
+      const previousUser = storedUser;
+      try {
+        return await operation({ user: userDelegate, session: sessionDelegate, auditEvent: auditEventDelegate });
+      } catch (error) {
+        storedUser = previousUser;
+        auditEventDelegate.create.mockClear();
+        throw error;
+      }
+    })
   };
 }
 
@@ -84,7 +111,7 @@ describe('auth service', () => {
 
   it('accepts a recovery code once and burns it', async () => {
     const { generateRecoveryCodes } = await import('@berkasly/core');
-    const codes = generateRecoveryCodes();
+    const codes = generateRecoveryCodes(config.SESSION_SECRET);
     const secret = generateTotpSecret();
     const database = databaseFor(
       { id: 'owner-id', email: 'owner@example.com', passwordHash: await hashOwnerPassword('right') },
@@ -93,8 +120,65 @@ describe('auth service', () => {
 
     const session = await login(database, { email: 'owner@example.com', password: 'right', totpCode: codes[0]!.code }, { ip: '127.0.0.5', userAgent: null }, config);
     expect(session.user.id).toBe('owner-id');
-    const updateCall = database.user.update.mock.calls[0]?.[0] as { data: { totpRecoveryHashes: string[] } } | undefined;
-    expect(updateCall?.data.totpRecoveryHashes).toHaveLength(codes.length - 1);
+    expect(database.user.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'owner-id', totpEnabled: true, totpRecoveryHashes: { equals: codes.map((entry) => entry.hash) } },
+      data: { totpRecoveryHashes: codes.slice(1).map((entry) => entry.hash) }
+    }));
+    await expect(login(database, { email: 'owner@example.com', password: 'right', totpCode: codes[0]!.code }, { ip: '127.0.0.5', userAgent: null }, config))
+      .rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    expect(database.session.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not mint a session if a concurrent login consumed the recovery code first', async () => {
+    const { generateRecoveryCodes } = await import('@berkasly/core');
+    const codes = generateRecoveryCodes(config.SESSION_SECRET);
+    const database = databaseFor(
+      { id: 'owner-id', email: 'owner@example.com', passwordHash: await hashOwnerPassword('right') },
+      { totpSecret: generateTotpSecret(), totpEnabled: true, totpRecoveryHashes: codes.map((entry) => entry.hash) }
+    );
+    database.user.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await expect(login(database, { email: 'owner@example.com', password: 'right', totpCode: codes[0]!.code }, { ip: '127.0.0.6', userAgent: null }, config))
+      .rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    expect(database.session.create).not.toHaveBeenCalled();
+  });
+
+  it('restores a recovery code when session creation fails so login can be retried', async () => {
+    const { generateRecoveryCodes } = await import('@berkasly/core');
+    const codes = generateRecoveryCodes(config.SESSION_SECRET);
+    const database = databaseFor(
+      { id: 'owner-id', email: 'owner@example.com', passwordHash: await hashOwnerPassword('right') },
+      { totpSecret: generateTotpSecret(), totpEnabled: true, totpRecoveryHashes: codes.map((entry) => entry.hash) }
+    );
+    const context = { ip: '127.0.0.8', userAgent: null };
+    database.session.create.mockRejectedValueOnce(new Error('database unavailable'));
+
+    await expect(login(database, { email: 'owner@example.com', password: 'right', totpCode: codes[0]!.code }, context, config))
+      .rejects.toThrow('database unavailable');
+    const session = await login(database, { email: 'owner@example.com', password: 'right', totpCode: codes[0]!.code }, context, config);
+
+    expect(session.user.id).toBe('owner-id');
+    expect(database.user.updateMany).toHaveBeenCalledTimes(2);
+    expect(database.session.create).toHaveBeenCalledTimes(2);
+    expect(database.auditEvent.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('rate limits repeated invalid second-factor attempts', async () => {
+    const secret = generateTotpSecret();
+    const database = databaseFor(
+      { id: 'owner-id', email: 'owner@example.com', passwordHash: await hashOwnerPassword('right') },
+      { totpSecret: secret, totpEnabled: true, totpRecoveryHashes: [] }
+    );
+    const context = { ip: '127.0.0.7', userAgent: null };
+    const now = new Date('2026-12-22T12:00:00Z');
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await expect(login(database, { email: 'owner@example.com', password: 'right', totpCode: '000000' }, context, config, now))
+        .rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    }
+    await expect(login(database, { email: 'owner@example.com', password: 'right', totpCode: '000000' }, context, config, now))
+      .rejects.toMatchObject({ code: 'RATE_LIMITED' });
+    expect(database.session.create).not.toHaveBeenCalled();
   });
 
   it('records logout and deletes only the matching owner session', async () => {

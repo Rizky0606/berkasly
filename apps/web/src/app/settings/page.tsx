@@ -21,6 +21,7 @@ interface SessionRow {
   ip: string | null;
   createdAt: string;
   expiresAt: string;
+  current: boolean;
 }
 
 function formatDateTime(value: string): string {
@@ -56,7 +57,6 @@ export default function SettingsPage() {
   const [settings, setSettings] = useState<SettingsPayload | null>(null);
   const [loadState, setLoadState] = useState<'loading' | 'error' | 'ready'>('loading');
   const [sessions, setSessions] = useState<SessionRow[]>([]);
-  const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
 
   // Retention form
@@ -80,10 +80,6 @@ export default function SettingsPage() {
     if (typeof payload !== 'object' || payload === null || !('sessions' in payload) || !Array.isArray((payload as { sessions: unknown }).sessions)) return;
     const rows = (payload as { sessions: SessionRow[] }).sessions;
     setSessions(rows);
-    // The current session is the newest valid one the server accepts; mark by probing is
-    // overkill — the API keeps current last-login session first. Identify via /auth/me? No
-    // session id is exposed; treat the newest row as current for display.
-    setCurrentSessionId((previous) => previous ?? rows[0]?.id ?? null);
   }, []);
 
   const load = useCallback((): void => {
@@ -196,7 +192,7 @@ export default function SettingsPage() {
     const response = await fetch('/api/auth/totp', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
-      body: JSON.stringify({ action: 'disable', code: totpCode.trim() })
+      body: JSON.stringify({ action: 'disable', code: totpCode.trim().toUpperCase() })
     });
     if (!response.ok && response.status !== 204) throw new Error(settingsMessages.totpSetupFailed);
     setQrSvg(null);
@@ -239,7 +235,7 @@ export default function SettingsPage() {
               <tbody>
                 {sessions.map((row) => (
                   <tr key={row.id}>
-                    <td>{row.userAgent ?? '—'}{row.id === currentSessionId ? ` · ${settingsMessages.sessionsCurrent}` : ''}</td>
+                    <td>{row.userAgent ?? '—'}{row.current ? ` · ${settingsMessages.sessionsCurrent}` : ''}</td>
                     <td>{row.ip ?? '—'}</td>
                     <td>{formatDateTime(row.expiresAt)}</td>
                   </tr>
@@ -262,6 +258,9 @@ export default function SettingsPage() {
             <button type="submit" disabled={busy}>{settingsMessages.save}</button>
           </form>
 
+          {settings.totpEnabled && qrSvg === null && (
+            <p className="muted-text">{settingsMessages.totpReenrollRequiresDisable}</p>
+          )}
           <section className="settings-card" aria-labelledby="totp-title">
             <h2 id="totp-title">{settingsMessages.totpTitle}</h2>
             {settings.totpEnabled
@@ -281,8 +280,8 @@ export default function SettingsPage() {
                 <div className="totp-qr" role="img" aria-label={settingsMessages.totpScan} dangerouslySetInnerHTML={{ __html: qrSvg }} />
               </div>
             )}
-            <label>{settingsMessages.totpCode}
-              <input type="text" inputMode="numeric" pattern="\d{6}" autoComplete="one-time-code" value={totpCode} onChange={(event) => setTotpCode(event.target.value)} />
+            <label>{settings.totpEnabled ? settingsMessages.totpCodeOrRecovery : settingsMessages.totpCode}
+              <input type="text" inputMode="text" autoComplete="one-time-code" value={totpCode} onChange={(event) => setTotpCode(event.target.value)} />
             </label>
             {settings.totpEnabled
               ? <button type="button" className="button-secondary" disabled={busy || totpCode.trim() === ''} onClick={() => void disableTotp()}>{settingsMessages.totpDisable}</button>

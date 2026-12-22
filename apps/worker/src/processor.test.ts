@@ -68,6 +68,9 @@ interface TestFixture {
 
 function createDatabase(state: TestState): ProcessorDependencies['database'] {
   return {
+    user: {
+      findUnique: async () => ({ retentionOutputHours: state.job.retentionOutputHours ?? null })
+    },
     job: {
       findUnique: async (args: unknown) => {
         const query = args as { include?: unknown };
@@ -100,7 +103,7 @@ function createDatabase(state: TestState): ProcessorDependencies['database'] {
         return {};
       }
     }
-  } as ProcessorDependencies['database'];
+  } as unknown as ProcessorDependencies['database'];
 }
 
 function makeAdapter(run: Adapter['run']): Adapter {
@@ -537,6 +540,42 @@ describe('processJob', () => {
       expect(fixture.state.job.status).toBe(JobStatus.FAILED);
       expect(fixture.state.outputs).toHaveLength(0);
       expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('uses owner output retention and falls back to the worker default', async () => {
+    const fixture = await makeFixture(imageToPdfAdapter, {
+      operation: 'image.to_pdf', fixtureName: 'image-sample.webp', originalName: 'fixture.webp', mime: 'image/webp'
+    });
+    const configurePdf = (target: typeof fixture) => {
+      target.state.job.options = { pageSize: 'Letter', margin: 24 };
+      target.dependencies.pdfExecutor = vi.fn(async (_command: string, args?: readonly string[]) => ({
+        stdout: args?.[0] === '--show-npages' ? '1\n' : '', stderr: '', exitCode: 0, signal: null
+      }));
+    };
+    try {
+      const createdAt = new Date('2026-12-21T12:00:00.000Z');
+      configurePdf(fixture);
+      fixture.dependencies.now = () => createdAt;
+      fixture.state.job.retentionOutputHours = 3;
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'image.to_pdf' }, fixture.dependencies);
+      expect(fixture.state.outputs.find((output) => output.role === FileRole.OUTPUT)?.expiresAt).toEqual(new Date(createdAt.getTime() + 3 * 60 * 60 * 1000));
+      expect(fixture.state.outputs.find((output) => output.role === FileRole.PREVIEW)?.expiresAt).toEqual(new Date(createdAt.getTime() + 3 * 60 * 60 * 1000));
+
+      const fallback = await makeFixture(imageToPdfAdapter, {
+        operation: 'image.to_pdf', fixtureName: 'image-sample.webp', originalName: 'fixture.webp', mime: 'image/webp'
+      });
+      try {
+        configurePdf(fallback);
+        fallback.dependencies.now = () => createdAt;
+        await processJob({ jobId: fallback.jobId, userId: String(fallback.state.job.userId), operation: 'image.to_pdf' }, fallback.dependencies);
+        expect(fallback.state.outputs.find((output) => output.role === FileRole.OUTPUT)?.expiresAt).toEqual(new Date(createdAt.getTime() + 24 * 60 * 60 * 1000));
+        expect(fallback.state.outputs.find((output) => output.role === FileRole.PREVIEW)?.expiresAt).toEqual(new Date(createdAt.getTime() + 24 * 60 * 60 * 1000));
+      } finally {
+        await fallback.cleanup();
+      }
     } finally {
       await fixture.cleanup();
     }

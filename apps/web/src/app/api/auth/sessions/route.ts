@@ -11,7 +11,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   try {
     const session = await requireSession(request);
     const { database } = getServerRuntime();
-    return NextResponse.json({ sessions: await listSessions(database, session.user.id) });
+    return NextResponse.json({ sessions: await listSessions(database, session.user.id, session.sessionId) });
   } catch (error) {
     return errorResponse(error);
   }

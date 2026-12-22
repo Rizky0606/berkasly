@@ -1,7 +1,9 @@
+import AxeBuilder from '@axe-core/playwright';
+import { createHmac } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join, dirname } from 'node:path';
-import type { Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -22,19 +24,77 @@ export async function login(page: Page): Promise<void> {
   await page.waitForURL('/');
 }
 
+export async function auditA11y(page: Page): Promise<void> {
+  const violations: string[] = [];
+  for (const theme of ['light', 'dark'] as const) {
+    await page.evaluate((value) => { document.documentElement.dataset.theme = value; }, theme);
+    const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze();
+    violations.push(...results.violations.map((violation) => {
+      const targets = violation.nodes.map((node) => node.target.join(' ')).join('; ');
+      return `${theme}: ${violation.id} (${violation.impact ?? 'unknown'}) ${violation.help} [${targets}]`;
+    }));
+  }
+  if (violations.length > 0) throw new Error(`Accessibility violations:\n${violations.join('\n')}`);
+}
+
+export async function auditKeyboardAndMetadata(page: Page): Promise<void> {
+  await page.goto('/');
+  await expect(page).toHaveTitle(/Berkasly/);
+  await page.keyboard.press('Tab');
+  await expect(page.locator('.skip-link')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#main-content')).toBeFocused();
+
+  const keyboardPage = await page.context().newPage();
+  await keyboardPage.goto('/');
+  await keyboardPage.keyboard.press('Tab');
+  await expect(keyboardPage.locator('.skip-link')).toBeFocused();
+  const darkThemeButton = keyboardPage.locator('.desktop-header').getByRole('button', { name: 'Gunakan tema gelap' });
+  for (let index = 0; index < 20 && !(await darkThemeButton.evaluate((element) => element === document.activeElement)); index += 1) {
+    await keyboardPage.keyboard.press('Tab');
+  }
+  await expect(darkThemeButton).toBeFocused();
+  await keyboardPage.keyboard.press('Enter');
+  await expect(keyboardPage.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+  await keyboardPage.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(keyboardPage.locator('.tool-card').first()).toBeVisible();
+  const transitionDuration = await keyboardPage.locator('.tool-card').first().evaluate((element) => getComputedStyle(element).transitionDuration);
+  expect(Number.parseFloat(transitionDuration)).toBeLessThan(0.0001);
+
+  await keyboardPage.setViewportSize({ width: 390, height: 844 });
+  await keyboardPage.goto('/');
+  const menuButton = keyboardPage.locator('.menu-button');
+  await expect(menuButton).toHaveAccessibleName('Buka navigasi');
+  await keyboardPage.keyboard.press('Tab'); // skip link
+  await keyboardPage.keyboard.press('Tab'); // brand
+  await keyboardPage.keyboard.press('Tab'); // theme toggle
+  await keyboardPage.keyboard.press('Tab'); // mobile navigation toggle
+  await expect(menuButton).toBeFocused();
+  await keyboardPage.keyboard.press('Enter');
+  await expect(menuButton).toHaveAccessibleName('Tutup navigasi');
+  await expect(menuButton).toHaveAttribute('aria-expanded', 'true');
+  await keyboardPage.keyboard.press('Tab'); // first navigation link
+  const homeLink = keyboardPage.getByRole('navigation', { name: 'Navigasi utama' }).getByRole('link', { name: 'Beranda' });
+  await expect(homeLink).toBeFocused();
+  await keyboardPage.keyboard.press('Enter');
+  await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
+  await keyboardPage.close();
+}
+
 export async function openTool(page: Page, title: string): Promise<void> {
   await page.goto('/');
   await page.getByRole('link', { name: new RegExp(title) }).click();
   await page.waitForURL(/\/tools\//);
 }
 
-export async function uploadFixture(page: Page, paths: string[]): Promise<void> {
-  await page.setInputFiles('input[type=file]', paths);
+export async function uploadFixture(page: Page, fixtureNames: string[]): Promise<void> {
+  await page.setInputFiles('input[type=file]', fixtureNames.map(repoFixture));
 }
 
 /** Wait until the job page reaches the given status (worker polls every second). */
 export async function awaitJobStatus(page: Page, status: 'Selesai' | 'Gagal'): Promise<void> {
-  await page.getByRole('status').getByText(status).waitFor({ timeout: 90_000 });
+  await page.getByRole('status').getByText(status, { exact: true }).waitFor({ timeout: 90_000 });
 }
 
 /**
@@ -76,4 +136,28 @@ export async function expectPdfDownload(page: Page, url: string): Promise<Buffer
 
 export async function readRepoFixture(name: string): Promise<Buffer> {
   return readFile(repoFixture(name));
+}
+
+export function totpCodeForTest(secret: string, timestampMs = Date.now()): string {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = 0;
+  let value = 0;
+  const secretBytes: number[] = [];
+  for (const character of secret.replace(/=+$/u, '').toUpperCase()) {
+    const index = alphabet.indexOf(character);
+    if (index < 0) throw new Error('Invalid base32 TOTP secret');
+    value = (value << 5) | index;
+    bits += 5;
+    if (bits >= 8) {
+      secretBytes.push((value >>> (bits - 8)) & 0xff);
+      bits -= 8;
+    }
+  }
+
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(timestampMs / 30_000)));
+  const digest = createHmac('sha1', Buffer.from(secretBytes)).update(counter).digest();
+  const offset = digest[digest.length - 1]! & 0x0f;
+  const code = (((digest[offset]! & 0x7f) << 24) | (digest[offset + 1]! << 16) | (digest[offset + 2]! << 8) | digest[offset + 3]!) % 1_000_000;
+  return String(code).padStart(6, '0');
 }

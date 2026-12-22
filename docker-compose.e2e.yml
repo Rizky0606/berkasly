@@ -2,19 +2,34 @@
 # Dipakai HANYA lewat: docker compose -f docker-compose.yml -f docker-compose.e2e.yml ...
 # Tidak pernah dimuat di produksi; tanpa file ini stack produksi tidak berubah.
 # Perbedaan dari produksi: database terpisah (berkasly_test, docs/TESTING.md §6),
-# port web/postgres di-publish ke localhost runner CI, dan caddy tidak dijalankan
-# (Playwright menarget web langsung di http://127.0.0.1:3100).
+# hanya web yang di-publish ke localhost runner CI, dan caddy tidak dijalankan
+# (Playwright menarget web langsung di http://127.0.0.1:${E2E_WEB_PORT:-3100}).
 
 services:
+  storage-init:
+    image: busybox:1.37.0
+    profiles: ["test"]
+    user: "0:0"
+    command: ["sh", "-c", "chown -R 10001:10001 /data"]
+    volumes:
+      - appdata:/data
+    restart: "no"
+
   web:
     profiles: ["test"]
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
     ports:
-      - "127.0.0.1:3100:3000"
+      - "127.0.0.1:${E2E_WEB_PORT:-3100}:3000"
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-berkasly}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}@postgres:5432/berkasly_test
 
   worker:
     profiles: ["test"]
+    depends_on:
+      storage-init:
+        condition: service_completed_successfully
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-berkasly}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD required}@postgres:5432/berkasly_test
 
@@ -22,8 +37,8 @@ services:
     profiles: ["test"]
     environment:
       POSTGRES_DB: berkasly_test
-    ports:
-      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-berkasly} -d berkasly_test"]
 
   redis:
     profiles: ["test"]

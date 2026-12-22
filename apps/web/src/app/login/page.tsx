@@ -75,7 +75,7 @@ export default function LoginPage() {
           id="totp"
           name="totp"
           type="text"
-          inputMode="numeric"
+          inputMode="text"
           autoComplete="one-time-code"
           value={totpCode}
           onChange={(event) => setTotpCode(event.currentTarget.value)}

@@ -60,8 +60,9 @@ Aturan: jangan memakai dokumen pribadi/rahasia sebagai fixture.
 
 ## 6. Data uji dan lingkungan
 
-- Integration memakai database terpisah; e2e memakai database `berkasly_test` (overlay Compose, dibersihkan tiap run via `docker compose down -v`).
-- Gotenberg ikut stack E2E lewat profile `test` (`docker-compose.e2e.yml`, tidak pernah dimuat di produksi).
+- Integration memakai database terpisah; E2E memakai database internal Compose `berkasly_test`, dengan project dan volume khusus per run/checkout. Jangan publish port database ke host; jalankan seeding melalui `docker compose exec`. Cleanup menggunakan `docker compose -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml down -v` dan hanya menghapus resource project test tersebut.
+- Gotenberg ikut stack E2E lewat profile `test` (`docker-compose.e2e.yml`, tidak pernah dimuat di produksi). Service `storage-init` hanya pada profile ini dan menyelaraskan pemilik volume test untuk UID web/worker `10001`; volume produksi tidak disentuh.
+- Fixture upload Playwright di-resolve dari root repo oleh `repoFixture`, sehingga runner container memakai file yang sama tanpa bergantung pada working directory-nya.
 - Jalankan juga **sekali di VPS ARM64 sebenarnya** pada setiap milestone (`infra/scripts/check-arm64.sh` + corpus), karena perilaku/codec bisa berbeda dari mesin dev.
 
 ## 6.1 E2E Playwright (M4-05)
@@ -71,18 +72,35 @@ Paket `e2e/` berisi tiga alur (dijalankan `workers: 1` agar saling tidak menimpa
 1. `doc-to-pdf.spec.ts` — login → upload `docx-benchmark-1-page.docx` → DOCX→PDF → preview PDF.js → download arsip ZIP → pin file → hapus job di riwayat.
 2. `image-compress.spec.ts` — kompres JPEG (`image-exif-orientation-6.jpg`) → slider perbandingan asli/hasil bisa digeser.
 3. `pdf-merge.spec.ts` — gabungkan dua PDF minimal (dibuat deterministik di test, tanpa fixture biner) → preview 2 halaman.
+4. `a11y.spec.ts` — axe WCAG 2.1 A/AA pada login, beranda, pengaturan, riwayat, dan tool di dua tema; tes fokus keyboard, skip link, kontrol tema/menu, metadata halaman, serta `prefers-reduced-motion`.
 
 Menjalankan lokal (butuh Docker; stack meniru produksi):
 
 ```bash
-# .env dari .env.example, lalu:
-docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis gotenberg web worker
-docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
-E2E_DATABASE_URL=postgresql://berkasly:<password>@127.0.0.1:5433/berkasly_test node e2e/seed.mjs
-pnpm test:e2e   # E2E_BASE_URL default http://127.0.0.1:3100
+# Jalankan dari checkout terpisah dengan .env khusus test; jangan gunakan nama project `berkasly`.
+export COMPOSE_PROJECT_NAME=berkasly-e2e-local
+export E2E_WEB_PORT=13100
+export E2E_OWNER_EMAIL=owner@e2e.test
+export E2E_OWNER_PASSWORD=e2e-owner-password
+owner_password_hash=$(cd e2e && node --input-type=module -e 'import { hash } from "@node-rs/argon2"; console.log(await hash(process.env.E2E_OWNER_PASSWORD, { algorithm: 2, memoryCost: 65536, timeCost: 3, parallelism: 4 }))')
+sed -e 's|^OWNER_EMAIL=.*|OWNER_EMAIL=owner@e2e.test|' \
+    -e "s|^OWNER_PASSWORD_HASH=.*|OWNER_PASSWORD_HASH='$owner_password_hash'|" \
+    -e 's|^SESSION_SECRET=.*|SESSION_SECRET=e2e-session-secret-0123456789abcdef|' \
+    -e 's|^APP_DOMAIN=.*|APP_DOMAIN=berkasly.local|' \
+    -e 's|^CADDY_BIND_IP=.*|CADDY_BIND_IP=127.0.0.1|' .env.example > .env
+docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis gotenberg web worker
+docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
+docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml exec -T postgres \
+  psql -v ON_ERROR_STOP=1 -v email="$E2E_OWNER_EMAIL" -v password_hash="$owner_password_hash" \
+  -U berkasly -d berkasly_test <<'SQL'
+INSERT INTO "User" ("id", "email", "passwordHash", "createdAt")
+VALUES (gen_random_uuid(), :'email', :'password_hash', now())
+ON CONFLICT ("email") DO UPDATE SET "passwordHash" = EXCLUDED."passwordHash";
+SQL
+E2E_BASE_URL="http://127.0.0.1:$E2E_WEB_PORT" pnpm --filter @berkasly/e2e test
 ```
 
-CI menjalankan job `e2e` (setelah job `quality` hijau) terhadap stack Compose profile `test` yang sama; laporan Playwright diunggah sebagai artefak saat gagal. Kredensial owner E2E di-set lewat env `E2E_OWNER_EMAIL`/`E2E_OWNER_PASSWORD` dan di-seed oleh `e2e/seed.mjs` (hash argon2id profil sama dengan `hashOwnerPassword`).
+Job CI `e2e` (setelah `quality` hijau) typecheck file Playwright, lalu menjalankan stack Compose profile `test` dengan project unik. Project itu memisahkan semua container dan volume; PostgreSQL hanya diakses lewat `docker compose exec` tanpa host port. Saat health timeout, workflow mencetak status dan log web, worker, PostgreSQL, Redis, serta Gotenberg. Chromium dipasang sebelum audit axe/keyboard, lalu ketiga alur operasi; laporan Playwright diunggah sebagai artefak saat gagal. Kredensial owner diset lewat `E2E_OWNER_EMAIL`/`E2E_OWNER_PASSWORD`, di-hash dengan profil Argon2id yang sama seperti `hashOwnerPassword`, lalu di-seed ke database test via `psql`.
 
 ## 7. Benchmark
 

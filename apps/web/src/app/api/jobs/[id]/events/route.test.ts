@@ -38,6 +38,7 @@ describe('GET /api/jobs/:id/events', () => {
     getOwnerJob.mockResolvedValueOnce(runningJob).mockResolvedValueOnce(doneJob);
     const { GET } = await import('./route.js');
     const request = new NextRequest('https://berkasly.example.test/api/jobs/33333333-3333-4333-8333-333333333333/events');
+    const removeAbortListener = vi.spyOn(request.signal, 'removeEventListener');
     const response = await GET(request, { params: Promise.resolve({ id: '33333333-3333-4333-8333-333333333333' }) });
 
     expect(response.status).toBe(200);
@@ -53,6 +54,7 @@ describe('GET /api/jobs/:id/events', () => {
     expect(body).toContain(`event: job\ndata: ${JSON.stringify(runningJob)}\n`);
     expect(body).toContain(`event: job\ndata: ${JSON.stringify(doneJob)}\n`);
     expect(body).toContain('event: end');
+    expect(removeAbortListener).toHaveBeenCalledWith('abort', expect.any(Function));
   });
 
   it('does not reveal a foreign job', { timeout: 20_000 }, async () => {

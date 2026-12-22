@@ -55,7 +55,7 @@ interface LoadedProcessingInput {
   workDir: string;
 }
 
-type ProcessorDatabase = Pick<PrismaClient, 'job' | 'storedFile'>;
+type ProcessorDatabase = Pick<PrismaClient, 'job' | 'storedFile' | 'user'>;
 type ProcessorConfig = Pick<BerkaslyConfig,
   'WORK_DIR' | 'MAX_UPLOAD_MB' | 'MAX_BATCH_FILES' | 'MAX_PDF_PAGES'
   | 'MAX_IMAGE_MEGAPIXELS' | 'ZIP_MAX_ENTRIES' | 'ZIP_MAX_RATIO' | 'ZIP_MAX_TOTAL_MB'
@@ -275,7 +275,12 @@ async function persistOutputs(
   now: Date
 ): Promise<Array<{ id: string; storageKey: string }>> {
   const created: Array<{ id: string; storageKey: string }> = [];
-  const expiresAt = new Date(now.getTime() + dependencies.config.OUTPUT_TTL_HOURS * 60 * 60 * 1000);
+  const user = await dependencies.database.user.findUnique({
+    where: { id: job.userId },
+    select: { retentionOutputHours: true }
+  });
+  const ttlHours = user?.retentionOutputHours ?? dependencies.config.OUTPUT_TTL_HOURS;
+  const expiresAt = new Date(now.getTime() + ttlHours * 60 * 60 * 1000);
   const outputIds = new Map<string, ReturnType<typeof randomUUID>>();
   for (const verified of outputs) {
     if (verified.output.role === 'OUTPUT') outputIds.set(verified.output.path, randomUUID());

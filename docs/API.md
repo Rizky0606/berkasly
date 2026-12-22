@@ -26,13 +26,13 @@ Mutasi (POST/PATCH/DELETE) memerlukan header `X-CSRF-Token` (dari `GET /api/auth
 
 ### `POST /api/auth/login`
 Body: `{ "email": string, "password": string, "totpCode"?: string }` → `200 { "user": { "id", "email" }, "csrfToken": string }` + `Set-Cookie`.
-Rate limit: 5 gagal / 15 menit per IP dan per akun. Kredensial gagal mengembalikan respons seragam (`401 UNAUTHORIZED`) tanpa membedakan email/password; bucket yang melewati batas mengembalikan `429 RATE_LIMITED` dengan `Retry-After`. Bila TOTP aktif dan `totpCode` tidak ada/salah, login gagal `401` dengan pesan kode 2FA; kode cadangan valid sekali pakai lalu dibakar.
+Rate limit: 5 gagal / 15 menit per IP dan per akun. Kredensial gagal mengembalikan respons seragam (`401 UNAUTHORIZED`) tanpa membedakan email/password; bucket yang melewati batas mengembalikan `429 RATE_LIMITED` dengan `Retry-After`. Bila TOTP aktif dan `totpCode` tidak ada/salah, login gagal `401` dengan pesan kode 2FA; kode cadangan valid sekali pakai lalu dibakar bersamaan dengan pembuatan sesi dalam transaksi.
 
 ### `POST /api/auth/logout` → `204`
 ### `GET /api/auth/me` → `200 { "user": {...}, "csrfToken": string }`
 
-### `GET /api/auth/sessions` → `200 { "sessions": [{ "id", "userAgent", "ip", "createdAt", "expiresAt" }] }`
-Sesi milik owner, diurutkan dari yang terbaru.
+### `GET /api/auth/sessions` → `200 { "sessions": [{ "id", "userAgent", "ip", "createdAt", "expiresAt", "current" }] }`
+Hanya sesi yang belum kedaluwarsa, diurutkan dari yang terbaru. `current` menandai ID sesi permintaan.
 
 ### `DELETE /api/auth/sessions` → `204`
 Mengeluarkan semua sesi **selain** sesi saat ini. Tercatat `AuditEvent` (`sessions_revoked`).
@@ -42,8 +42,8 @@ Body: `{ "currentPassword": string, "newPassword": string (min 12) }` → `204`.
 
 ### `POST /api/auth/totp`
 Body `{ "action": "enroll" }` → `200 { "secret", "otpauthUrl" }` (menghasilkan QR di UI; langkah sebelum aktif).
-Body `{ "action": "enable", "code": "123456" }` → `200 { "recoveryCodes": string[8] }` (kode tampil sekali, disimpan sebagai HMAC-SHA-256).
-Body `{ "action": "disable", "code": "123456" }` → `204` (menerima kode TOTP atau kode cadangan). Semua aksi mencatat `AuditEvent`.
+Body `{ "action": "enable", "code": "123456" }` → `200 { "recoveryCodes": string[8] }` (kode tampil sekali; format `XXXXXXXX-XXXXXXXX` heksadesimal, 64 bit entropy; hash HMAC-SHA-256 memakai `SESSION_SECRET`).
+Body `{ "action": "disable", "code": "123456" }` → `204` (menerima kode TOTP atau kode cadangan). Enrollment ditolak bila TOTP sudah aktif; matikan dengan faktor saat ini sebelum mendaftar ulang. Semua aksi mencatat `AuditEvent`.
 
 ## Katalog
 

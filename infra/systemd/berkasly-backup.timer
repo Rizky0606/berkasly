@@ -2,7 +2,7 @@
 Description=Berkasly daily PostgreSQL backup schedule
 
 [Timer]
-OnCalendar=*-*-* 03:00
+OnCalendar=*-*-* 03:00:00 UTC
 Persistent=true
 
 [Install]

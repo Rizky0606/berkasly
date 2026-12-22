@@ -49,6 +49,10 @@ export const configSchema = z.object({
     .trim()
     .default('')
     .refine((value) => value === '' || z.url().safeParse(value).success, 'ALERT_WEBHOOK_URL harus URL valid atau kosong'),
+  ALERT_WEBHOOK_TOKEN: z.string().trim().default('').refine(
+    (value) => value === '' || /^[A-Za-z0-9_-]{32,}$/.test(value),
+    'ALERT_WEBHOOK_TOKEN harus kosong atau token aman minimal 32 karakter'
+  ),
   DISK_ALERT_PCT: z.coerce.number().int().min(1).max(99).default(80),
   ALERT_CONSECUTIVE_FAILURES: POSITIVE_INTEGER.default(3),
   HEAVY_SLOTS: POSITIVE_INTEGER,

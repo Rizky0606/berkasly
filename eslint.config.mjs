@@ -5,6 +5,7 @@ const runtimeGlobals = {
   AbortSignal: 'readonly',
   Blob: 'readonly',
   Buffer: 'readonly',
+  URLSearchParams: 'readonly',
   FormData: 'readonly',
   Headers: 'readonly',
   Request: 'readonly',
@@ -28,6 +29,8 @@ export default [
       '**/.next/**',
       '**/dist/**',
       '**/coverage/**',
+      '**/playwright-report/**',
+      '**/test-results/**',
       '**/node_modules/**',
       'packages/db/src/generated/**',
       'pnpm-lock.yaml'

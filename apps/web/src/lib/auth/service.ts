@@ -47,7 +47,7 @@ export interface AuthDatabase {
       totpEnabled: boolean;
       totpRecoveryHashes: unknown;
     } | null>;
-    update(args: { where: { id: string }; data: { totpRecoveryHashes: string[] } }): Promise<unknown>;
+    updateMany(args: { where: { id: string; totpEnabled: boolean; totpRecoveryHashes: { equals: string[] } }; data: { totpRecoveryHashes: string[] } }): Promise<{ count: number }>;
   };
   session: {
     create(args: { data: { userId: string; tokenHash: string; userAgent: string | null; ip: string | null; expiresAt: Date } }): Promise<{ id: string }>;
@@ -57,6 +57,7 @@ export interface AuthDatabase {
   auditEvent: {
     create(args: { data: { userId?: string; type: string; ip: string | null; meta?: Record<string, string> } }): Promise<unknown>;
   };
+  $transaction<T>(operation: (transaction: Pick<AuthDatabase, 'user' | 'session' | 'auditEvent'>) => Promise<T>): Promise<T>;
 }
 
 const ipAttempts = new Map<string, AttemptBucket>();
@@ -160,46 +161,76 @@ export async function login(
     throw new AppError(ErrorCode.UNAUTHORIZED, 'Email atau password salah.');
   }
 
-  clearAttempts(ipAttempts, ipKey);
-  clearAttempts(accountAttempts, accountKey);
-
   // Second factor: password alone must not mint a session when 2FA is on.
+  let recoveryCode: { code: string; hashes: string[] } | null = null;
   if (user.totpEnabled) {
     const code = typeof input.totpCode === 'string' ? input.totpCode.trim() : '';
     const codeOk = user.totpSecret !== null && /^\d{6}$/u.test(code) && verifyTotpCode(user.totpSecret, code, nowMs);
     if (!codeOk) {
       const recovery = typeof input.totpCode === 'string' ? input.totpCode.trim().toUpperCase() : '';
-      const recoveryOk = /^[A-Z0-9]{4}-[A-Z0-9]{4}$/u.test(recovery) && verifyRecoveryCode(recovery, user.totpRecoveryHashes ?? []);
-      if (!recoveryOk) {
+      const recoveryHashes = Array.isArray(user.totpRecoveryHashes)
+        && user.totpRecoveryHashes.every((entry): entry is string => typeof entry === 'string')
+        ? user.totpRecoveryHashes
+        : null;
+      if (!/^[A-F0-9]{8}-[A-F0-9]{8}$/u.test(recovery)
+        || recoveryHashes === null
+        || !verifyRecoveryCode(recovery, recoveryHashes, config.SESSION_SECRET)) {
         await database.auditEvent.create({ data: { userId: user.id, type: 'login_failed', ip: context.ip, meta: { reason: 'totp_required' } } });
         throw new AppError(ErrorCode.UNAUTHORIZED, 'Kode 2FA diperlukan atau salah.');
       }
-      await database.user.update({
-        where: { id: user.id },
-        data: { totpRecoveryHashes: removeRecoveryCode(recovery, user.totpRecoveryHashes ?? []) }
-      });
+      recoveryCode = { code: recovery, hashes: recoveryHashes };
     }
   }
 
   const token = createSessionToken();
   const expiresAt = new Date(nowMs + config.SESSION_TTL_DAYS * 24 * 60 * 60 * 1000);
-  const session = await database.session.create({
-    data: {
-      userId: user.id,
-      tokenHash: hashToken(token),
-      userAgent: context.userAgent,
-      ip: context.ip,
-      expiresAt
+  const sessionData = {
+    userId: user.id,
+    tokenHash: hashToken(token),
+    userAgent: context.userAgent,
+    ip: context.ip,
+    expiresAt
+  };
+  let session: { id: string };
+  if (recoveryCode === null) {
+    session = await database.session.create({ data: sessionData });
+  } else {
+    const recovery = recoveryCode;
+    const consumedSession = await database.$transaction(async (transaction) => {
+      const consumed = await transaction.user.updateMany({
+        where: { id: user.id, totpEnabled: true, totpRecoveryHashes: { equals: recovery.hashes } },
+        data: { totpRecoveryHashes: removeRecoveryCode(recovery.code, recovery.hashes, config.SESSION_SECRET) }
+      });
+      if (consumed.count === 0) return null;
+      const createdSession = await transaction.session.create({ data: sessionData });
+      await transaction.auditEvent.create({
+        data: {
+          userId: user.id,
+          type: 'login_success',
+          ip: context.ip,
+          meta: { sessionId: createdSession.id }
+        }
+      });
+      return createdSession;
+    });
+    if (consumedSession === null) {
+      await database.auditEvent.create({ data: { userId: user.id, type: 'login_failed', ip: context.ip, meta: { reason: 'totp_required' } } });
+      throw new AppError(ErrorCode.UNAUTHORIZED, 'Kode cadangan sudah digunakan. Coba lagi dengan faktor kedua.');
     }
-  });
-  await database.auditEvent.create({
-    data: {
-      userId: user.id,
-      type: 'login_success',
-      ip: context.ip,
-      meta: { sessionId: session.id }
-    }
-  });
+    session = consumedSession;
+  }
+  if (recoveryCode === null) {
+    await database.auditEvent.create({
+      data: {
+        userId: user.id,
+        type: 'login_success',
+        ip: context.ip,
+        meta: { sessionId: session.id }
+      }
+    });
+  }
+  clearAttempts(ipAttempts, ipKey);
+  clearAttempts(accountAttempts, accountKey);
 
   return {
     token,

@@ -111,6 +111,7 @@ export async function createWorkerRuntime(): Promise<WorkerRuntime> {
       diskAlertPct: config.DISK_ALERT_PCT,
       alertConsecutiveFailures: config.ALERT_CONSECUTIVE_FAILURES,
       webhookUrl: config.ALERT_WEBHOOK_URL,
+      webhookToken: config.ALERT_WEBHOOK_TOKEN,
       logger
     }, config.METRICS_INTERVAL_MINUTES);
     return {

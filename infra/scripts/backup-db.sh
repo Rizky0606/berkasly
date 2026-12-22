@@ -3,6 +3,7 @@
 # Intended to run on the host as root (or a user in the docker group) via cron/systemd timer.
 # Usage: backup-db.sh [ENV_FILE] [COMPOSE_FILE] [BACKUP_DIR]
 set -Eeuo pipefail
+umask 077
 
 fail() {
   printf 'ERROR: %s\n' "$1" >&2
@@ -33,6 +34,8 @@ docker compose --env-file "$env_file" -f "$compose_file" ps --status running pos
 mkdir -p "$backup_dir"
 timestamp=$(date -u +%Y%m%dT%H%M%SZ)
 dump_file="$backup_dir/${db_name}-${timestamp}.dump.gz"
+tmp_dump_file="$dump_file.tmp.$$"
+trap 'rm -f "$tmp_dump_file"' EXIT
 
 # pg_dump connects over the container-local unix socket (local trust in the
 # official image), so no password is passed or logged. Custom format (-Fc)
@@ -40,21 +43,23 @@ dump_file="$backup_dir/${db_name}-${timestamp}.dump.gz"
 # suffix. Never echo credentials.
 docker compose --env-file "$env_file" -f "$compose_file" exec -T postgres \
   pg_dump -U "$db_user" -d "$db_name" -Fc \
-  | gzip -9 > "$dump_file"
+  | gzip -9 > "$tmp_dump_file"
 
-[ -s "$dump_file" ] || { rm -f "$dump_file"; fail 'pg_dump produced an empty file'; }
+[ -s "$tmp_dump_file" ] || fail 'pg_dump produced an empty file'
 
-# Basic integrity check: list the archive contents.
-gzip -t "$dump_file" || { rm -f "$dump_file"; fail 'backup file failed gzip integrity check'; }
+gzip -t "$tmp_dump_file" || fail 'backup file failed gzip integrity check'
+# Validate the custom archive table of contents before publishing it or pruning old backups.
+gzip -dc "$tmp_dump_file" | docker compose --env-file "$env_file" -f "$compose_file" exec -T postgres pg_restore --list >/dev/null \
+  || fail 'backup file failed pg_restore archive validation'
+mv "$tmp_dump_file" "$dump_file"
+trap - EXIT
 
 deleted=0
-if [ "$(find "$backup_dir" -name '*.dump.gz' -type f | wc -l)" -gt "$retention_days" ]; then
-  # shellcheck disable=SC2086  # word splitting is intended for find -name lists
-  while IFS= read -r old; do
-    rm -f "$old"
-    deleted=$((deleted + 1))
-  done < <(find "$backup_dir" -name '*.dump.gz' -type f -mtime +"$retention_days")
-fi
+# Retention is age-based, not count-based: remove every archive older than seven days.
+while IFS= read -r old; do
+  rm -f "$old"
+  deleted=$((deleted + 1))
+done < <(find "$backup_dir" -name '*.dump.gz' -type f -mmin +"$((retention_days * 1440))")
 
 size_bytes=$(stat -c '%s' "$dump_file" 2>/dev/null || stat -f '%z' "$dump_file")
 printf '%s %s bytes retained=%s deleted=%s\n' "$(basename "$dump_file")" "$size_bytes" "$retention_days" "$deleted"

@@ -18,7 +18,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   try {
     const session = await requireSession(request);
     requireMutationProtection(request, session.token);
-    const { database } = getServerRuntime();
+    const { config, database } = getServerRuntime();
     const body: unknown = await request.json().catch(() => null);
     const action = typeof body === 'object' && body !== null && 'action' in body ? body.action : undefined;
     const context = requestContext(request);
@@ -26,10 +26,10 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       return NextResponse.json(await startTotpEnrollment(database, session.user.id, session.user.email, context));
     }
     if (action === 'enable') {
-      return NextResponse.json(await enableTotp(database, session.user.id, body, context));
+      return NextResponse.json(await enableTotp(database, session.user.id, body, context, config.SESSION_SECRET));
     }
     if (action === 'disable') {
-      await disableTotp(database, session.user.id, body, context);
+      await disableTotp(database, session.user.id, body, context, config.SESSION_SECRET);
       return new NextResponse(null, { status: 204 });
     }
     return errorResponse(new AppError(ErrorCode.VALIDATION_FAILED, 'Aksi tidak dikenal.'));

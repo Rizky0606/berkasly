@@ -50,8 +50,8 @@ jobs:
       POSTGRES_DB: berkasly_test
       E2E_OWNER_EMAIL: owner@e2e.test
       E2E_OWNER_PASSWORD: e2e-owner-password
-      E2E_DATABASE_URL: postgresql://berkasly:e2e-local-password@127.0.0.1:5433/berkasly_test
       E2E_BASE_URL: http://127.0.0.1:3100
+      COMPOSE_PROJECT_NAME: berkasly-e2e
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -66,49 +66,62 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Typecheck E2E tests
+        run: pnpm exec tsc --noEmit -p e2e/tsconfig.json
       - name: Prepare test .env
         run: |
+          owner_password_hash=$(cd e2e && node --input-type=module -e 'import { hash } from "@node-rs/argon2"; console.log(await hash(process.env.E2E_OWNER_PASSWORD, { algorithm: 2, memoryCost: 65536, timeCost: 3, parallelism: 4 }))')
+          printf 'E2E_OWNER_PASSWORD_HASH=%s\n' "$owner_password_hash" >> "$GITHUB_ENV"
           sed -e 's|^OWNER_EMAIL=.*|OWNER_EMAIL=owner@e2e.test|' \
-              -e 's|^OWNER_PASSWORD_HASH=.*|OWNER_PASSWORD_HASH=placeholder-replaced-after-seed|' \
+              -e "s|^OWNER_PASSWORD_HASH=.*|OWNER_PASSWORD_HASH='$owner_password_hash'|" \
               -e 's|^SESSION_SECRET=.*|SESSION_SECRET=e2e-session-secret-0123456789abcdef|' \
               -e 's|^APP_DOMAIN=.*|APP_DOMAIN=berkasly.local|' \
               -e 's|^CADDY_BIND_IP=.*|CADDY_BIND_IP=127.0.0.1|' \
               .env.example > .env
       - name: Start Compose profile test
         run: |
-          docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis gotenberg web
+          docker compose --profile test -p berkasly-e2e -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis gotenberg web
       - name: Migrate test database
         run: |
-          docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
+          docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
       - name: Seed owner
         run: |
-          password_hash=$(cd e2e && node --input-type=module -e 'import { hash } from "@node-rs/argon2"; console.log(await hash(process.env.E2E_OWNER_PASSWORD, { algorithm: 2, memoryCost: 65536, timeCost: 3, parallelism: 4 }))')
-          docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml exec -T postgres \
+          password_hash="$E2E_OWNER_PASSWORD_HASH"
+          docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml exec -T postgres \
             psql -v ON_ERROR_STOP=1 -v email="$E2E_OWNER_EMAIL" -v password_hash="$password_hash" \
             -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
             <<'SQL'
           INSERT INTO "User" ("id", "email", "passwordHash", "createdAt")
           VALUES (gen_random_uuid(), :'email', :'password_hash', now())
-          ON CONFLICT ("email") DO UPDATE SET "passwordHash" = EXCLUDED."passwordHash";
+          ON CONFLICT ("email") DO UPDATE SET
+            "passwordHash" = EXCLUDED."passwordHash",
+            "totpSecret" = NULL,
+            "totpEnabled" = false,
+            "totpRecoveryHashes" = NULL;
           SQL
       - name: Start worker
-        run: docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml up -d worker
+        run: docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml up -d worker
       - name: Wait for web health
         run: |
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:3100/api/health >/dev/null 2>&1; then echo healthy; exit 0; fi
             sleep 2
           done
-          docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml ps
+          docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml ps -a
+          docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml logs --no-color --tail=100 web worker postgres redis gotenberg
           exit 1
       - name: Install Playwright browser
         run: |
           cd e2e
           npx playwright install --with-deps chromium
+      - name: Audit Playwright accessibility and keyboard flows
+        run: |
+          cd e2e
+          npx playwright test tests/a11y.spec.ts
       - name: Run E2E
         run: |
           cd e2e
-          npx playwright test
+          npx playwright test tests/doc-to-pdf.spec.ts tests/image-compress.spec.ts tests/pdf-merge.spec.ts tests/totp.spec.ts
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4
@@ -119,4 +132,4 @@ jobs:
       - name: Stop Compose
         if: always()
         run: |
-          docker compose --profile test -f docker-compose.yml -f docker-compose.e2e.yml down -v || true
+          docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml down -v || true

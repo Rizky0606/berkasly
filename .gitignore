@@ -6,6 +6,7 @@ node_modules/
 .env
 .env.*
 !.env.example
+.telegram-relay.env
 data/
 
 # Build and test artifacts
@@ -15,6 +16,8 @@ dist/
 build/
 coverage/
 .turbo/
+e2e/playwright-report/
+e2e/test-results/
 *.tsbuildinfo
 
 # Tooling and operating system files

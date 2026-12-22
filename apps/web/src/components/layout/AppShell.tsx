@@ -127,7 +127,7 @@ export default function AppShell({ children }: Readonly<{ children: ReactNode }>
           <p className="desktop-header-note">{shellMessages.headerNote}</p>
           <ThemeButton />
         </header>
-        <main id="main-content" className="shell-main">{children}</main>
+        <main id="main-content" className="shell-main" tabIndex={-1}>{children}</main>
       </div>
     </div>
   );

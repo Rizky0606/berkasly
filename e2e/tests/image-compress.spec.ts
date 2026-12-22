@@ -10,10 +10,12 @@ test.describe.serial('M4-05 alur gambar: kompres + slider perbandingan', () => {
   test('kompres JPEG dan tampilkan slider asli vs hasil', async ({ page }) => {
     await openTool(page, 'Kompres gambar');
     const input = await readRepoFixture('image-exif-orientation-6.jpg');
-    await uploadFixture(page, ['tests/fixtures/image-exif-orientation-6.jpg']);
-    await expect(page.getByText('1 file')).toBeVisible();
+    await uploadFixture(page, ['image-exif-orientation-6.jpg']);
+    await expect(page.getByText('1 file', { exact: true })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Proses file' }).click();
+    const processButton = page.getByRole('button', { name: 'Proses file' });
+    await expect(processButton).toBeEnabled();
+    await processButton.click();
     await page.waitForURL(/\/jobs\//);
     await awaitJobStatus(page, 'Selesai');
 

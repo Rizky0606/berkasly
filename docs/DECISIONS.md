@@ -141,18 +141,6 @@ Tambahkan ADR baru di bagian bawah; jangan menghapus yang lama (tandai *Digantik
 **Konsekuensi:** Aplikasi hanya tersedia saat perangkat owner terhubung ke tailnet. Sertifikat `tls internal` Caddy memerlukan root CA Caddy yang dipercaya di perangkat owner; verifikasi HTTP dilakukan dengan `curl -k` sampai CA dipasang. Perubahan alamat Tailscale memerlukan pembaruan `.env` dan UFW.
 **Bukti:** SSH Tailscale melaporkan source `100.94.142.106`; `infra/scripts/check-network.sh` lulus; Compose build dan recreate lulus; `ss` hanya menunjukkan `100.103.3.116:80/443` untuk Caddy; semua service healthy; `/api/health` mengembalikan `{"status":"ok"}`; public HTTP/HTTPS timeout; `nginx` disabled. Ingress rules Security List VCN diverifikasi di OCI Console (2026-12-21): rule TCP 80 dan 443 dari `0.0.0.0/0` dihapus; sisa ingress hanya TCP 22, ICMP 3/3 & 3/4, dan dua port service non-Berkasly (TCP 20128, 9119) milik service lain di VPS yang sama; `/api/health` lewat Tailscale tetap OK setelah perubahan.
 
-## Template ADR
-
-```markdown
-## ADR-00NN — Judul singkat
-**Status:** Diusulkan | Diterima | Digantikan oleh ADR-00MM · YYYY-MM-DD
-**Konteks:** Masalah dan batasan (resource, ARM64, lisensi, keamanan).
-**Alternatif:** Opsi lain dan alasan ditolak.
-**Keputusan:** Apa yang dipilih.
-**Konsekuensi:** Dampak positif/negatif, tindak lanjut, cara membalikkan.
-**Bukti:** Benchmark / tautan hasil uji (bila ada).
-```
-
 ## ADR-0040 — PDF gambar dengan pdf-lib
 **Status:** Diterima · 2026-12-20
 **Konteks:** M2-07 membutuhkan satu PDF dari satu atau beberapa JPEG, PNG, atau WEBP, dengan orientasi EXIF, ukuran halaman, margin, verifikasi, dan dukungan worker `linux/arm64` tanpa engine tambahan.
@@ -228,9 +216,10 @@ Tambahkan ADR baru di bagian bawah; jangan menghapus yang lama (tandai *Digantik
 **Status:** Diterima · 2026-12-21
 **Konteks:** M4-04 mensyaratkan log metrik (queue depth, durasi job, jumlah gagal, peak RAM, disk) dan alert disk + job gagal beruntun ke kanal pilihan, tanpa menambah service monitoring baru.
 **Alternatif:** Prometheus/Grafana/Alertmanager ditolak karena menambah 2–3 service pada host 12 GB dan owner tunggal tidak membutuhkan dashboard kontinu. Kanal spesifik (bot Telegram langsung) ditolak karena mengikat provider dan menyimpan token.
-**Keputusan:** Scheduler metrik di worker (`apps/worker/src/metrics/`, pola scheduler cleanup) mencatat `Metrics snapshot` tiap `METRICS_INTERVAL_MINUTES` (default 5): depth per antrean via `Queue.getJobCounts()` (metode `counts()` baru di `JobQueues`), gagal 24 jam + streak dari DB, disk via `statfs`, RSS proses + cgroup `memory.peak` (fallback v1, absen = null). `Job completed` dicatat di processor dengan `durationMs` (sukses sebelumnya tidak di-log sama sekali). Alert = evaluasi lokal (disk ≥ `DISK_ALERT_PCT`, streak ≥ `ALERT_CONSECUTIVE_FAILURES`) → POST JSON `{content,text}` ke `ALERT_WEBHOOK_URL` (kosong = mati); bentuk body kompatibel Discord, Uptime Kuma, dan gateway Telegram tanpa dependency baru. Alert disk host-side memakai `disk-alert.sh` + systemd timer 10 menit dengan debounce 1 jam.
+**Keputusan:** Scheduler metrik di worker (`apps/worker/src/metrics/`, pola scheduler cleanup) mencatat `Metrics snapshot` tiap `METRICS_INTERVAL_MINUTES` (default 5): depth per antrean via `Queue.getJobCounts()` (metode `counts()` baru di `JobQueues`), gagal 24 jam + streak dari DB, disk via `statfs`, RSS proses + cgroup `memory.peak` (fallback v1, absen = null). `Job completed` dicatat di processor dengan `durationMs` (sukses sebelumnya tidak di-log sama sekali). Alert = evaluasi lokal (disk ≥ `DISK_ALERT_PCT`, streak ≥ `ALERT_CONSECUTIVE_FAILURES`) → POST JSON `{content,text}` ke `ALERT_WEBHOOK_URL` (kosong = mati). Telegram delivery memakai relay terbatas tanpa dependency aplikasi tambahan (ADR-0056); host disk alert melewati loopback relay dan mempertahankan debounce 1 jam. Relay dan worker mengautentikasi dengan bearer token; Telegram bot token tidak dipasang pada web/worker.
 **Konsekuensi:** Metrik hanya hidup di log (tidak ada retensi deret waktu); agregasi manual via `jq` (panduan di DEPLOYMENT §8.1). Worker menghitung alert sendiri sehingga alert tidak jalan saat worker mati — diterima karena worker mati terlihat dari `docker compose ps` dan healthcheck.
-**Bukti:** Unit test `metrics.test.ts` (7 test: snapshot, streak, threshold, webhook body, siklus scheduler). Verifikasi runtime metrik di VPS menyusul setelah image ditarik (kriteria M4-04 dicentang saat itu).
+**Bukti:** Unit test `metrics.test.ts` mencakup snapshot, streak, threshold, webhook body, dan siklus scheduler. Runtime VPS 2026-12-22 mencatat snapshot antrean heavy/light, failed 24h/streak, disk (`80%`, `35.500 MB` free), RSS, dan cgroup peak. Durasi `Job completed` belum diverifikasi pada job production pasca-rollout; delivery alert Telegram diuji dan dikonfirmasi owner (ADR-0056).
+
 
 ## ADR-0051 — E2E Playwright di CI dengan overlay Compose profile `test`
 **Status:** Diterima · 2026-12-21
@@ -238,7 +227,7 @@ Tambahkan ADR baru di bagian bawah; jangan menghapus yang lama (tandai *Digantik
 **Alternatif:** Menjalankan E2E terhadap stack produksi penuh termasuk Caddy ditolak karena Caddy memerlukan `CADDY_BIND_IP` Tailscale dan TLS internal yang tidak ada di runner. Mock/localhost dev server (`pnpm dev`) ditolak karena tidak menguji image produksi. Menambah service Playwright ke Compose produksi ditolak karena mencampur peran host.
 **Keputusan:** Overlay `docker-compose.e2e.yml` (profile `test`) menurunkan stack yang sama dengan produksi — image web/worker/gotenberg yang sama, database terpisah `berkasly_test`, port web/postgres di-publish ke `127.0.0.1` runner, tanpa Caddy. CI menambah job `e2e` (bergantung job `quality`): build + up stack, `prisma migrate deploy` via image worker, seed owner via `e2e/seed.mjs` (argon2id profil sama dengan `hashOwnerPassword`), lalu `playwright test` (workers=1, chromium). Tes merge PDF memakai PDF minimal deterministik yang dibangun di test (tanpa fixture biner baru); browser di-install `--with-deps` per run; laporan Playwright diunggah sebagai artefak saat gagal; stack dibongkar `down -v` di akhir.
 **Konsekuensi:** Job E2E menambah durasi CI (build image + LibreOffice di runner amd64). Owner tunggal + `workers: 1` menghindari interferensi data antar-alur. Database E2E bukan produksi; `docker-compose.e2e.yml` tidak pernah direferensikan di DEPLOYMENT §3 produksi.
-**Bukti:** `npx playwright test --list` menampilkan 3 alur; `tsc --noEmit` + `eslint` bersih untuk `e2e/`; `pnpm install --frozen-lockfile` deterministik dengan importer `e2e`. Run CI PR #5 pada commit `a1f0550` gagal di Secret scan sehingga job E2E dilewati; jalur hijau penuh belum terbukti pada commit M4.
+**Bukti:** Stack Compose test terisolasi `berkasly-m4-e2e` menjalankan lima spec Chromium (DOCX→PDF lifecycle, image compression/slider, PDF merge, axe/keyboard accessibility, TOTP enrollment/login/recovery) hingga `5 passed (32.5s)` pada 2026-12-22. CI run #15 pada SHA `9901712` meluluskan `quality`, tetapi `e2e` gagal menunggu web health sebelum Playwright berjalan; CI pada commit target rilis masih harus hijau.
 
 ## ADR-0052 — Progres SSE via poll-di-dalam-route, tanpa pub/sub
 **Status:** Diterima · 2026-12-21
@@ -251,5 +240,39 @@ Tambahkan ADR baru di bagian bawah; jangan menghapus yang lama (tandai *Digantik
 **Status:** Diterima · 2026-12-21
 **Konteks:** M4-07 meminta TOTP 2FA opsional dengan QR dan kode cadangan. Aturan repo: dependency baru butuh alasan (lisensi, arm64, ukuran).
 **Alternatif:** `otplib`/`speakeasy` ditolak: dependency runtime penuh untuk ~60 baris kode yang bisa diaudit. QR encoder ditulis sendiri ditolak: spesifikasi QR besar dan rawan salah.
-**Keputusan:** TOTP (SHA-1, 6 digit, langkah 30 s, toleransi ±1 langkah) dan base32 diimplementasi native di `packages/core/src/settings.ts` dengan `node:crypto`; vektor RFC 6238 diuji. Kode cadangan 8 buah (`XXXX-XXXX`, 32 bit entropy) dibakar sekali pakai. Implementasi saat ini menghitung HMAC-SHA-256 dengan key default tetap yang terlihat di source, sehingga bukan key deployment-specific dan tidak melindungi hash dari tebakan offline bila DB bocor; key deployment-specific dan entropi lebih tinggi masih diperlukan. Endpoint enrollment juga dapat mengganti secret aktif tanpa membuktikan faktor lama; wajib ada step-up verification sebelum TOTP dianggap aman untuk akun yang sudah mengaktifkannya. QR dibangun di server dari `otpauth://` URI dengan `qrcode` (MIT, pure-JS, aman arm64, hanya dipakai di `apps/web`). Rahasia disimpan plaintext di kolom `User.totpSecret` — same-trust-boundary dengan hash password di DB yang sama; enkripsi kolom menyusul bila dibutuhkan. Login meminta kode (atau kode cadangan) saat `totpEnabled`, tetapi ini tidak mencegah bypass enrollment yang dicatat di atas.
+**Keputusan:** TOTP (SHA-1, 6 digit, langkah 30 s, toleransi ±1 langkah) dan base32 diimplementasi native di `packages/core/src/settings.ts` dengan `node:crypto`; vektor RFC 6238 diuji. Delapan kode cadangan berformat `XXXXXXXX-XXXXXXXX` heksadesimal (64 bit entropy), dibakar sekali pakai; hash HMAC-SHA-256 memakai `SESSION_SECRET` eksplisit, tanpa fallback statis, dan verifikasi digest memakai `timingSafeEqual`. Enrollment hanya mengubah secret saat TOTP belum aktif; aktivasi memakai update bersyarat pada status/secret agar enrollment konkuren tidak mengaktifkan secret yang berbeda. Penggantian perangkat dilakukan dengan mematikan TOTP menggunakan faktor saat ini lalu enrollment ulang. Kode cadangan yang diterbitkan versi sebelumnya tidak cocok dengan format/kunci baru; pengguna dengan TOTP aktif tetap dapat mematikannya memakai TOTP lalu mengaktifkannya kembali untuk memperoleh kode baru. QR dibangun di server dari `otpauth://` URI dengan `qrcode` (MIT, pure-JS, aman arm64, hanya dipakai di `apps/web`). Rahasia disimpan plaintext di kolom `User.totpSecret` — same-trust-boundary dengan hash password di DB yang sama; enkripsi kolom menyusul bila dibutuhkan.
 **Konsekuensi:** Satu dependency baru (`qrcode` + `@types/qrcode` dev) dengan alasan di atas. Perubahan skema: migrasi `0003_user_settings_totp`.
+
+## ADR-0054 — Rollout M4 production dan bukti runtime
+**Status:** Diterima · 2026-12-22
+**Konteks:** M4 menambah metrik worker, TOTP opsional, serta backup/alert terjadwal; rollout production mengubah skema DB dan image aplikasi.
+**Keputusan:** Ambil backup database baru dan verifikasi dengan `gzip -t` + `pg_restore --list` sebelum deploy; simpan tag image web/worker lama untuk rollback. Terapkan migration additive, lalu recreate hanya web/worker candidate ARM64. TOTP tetap opt-in; jangan aktifkan pada owner tanpa persetujuan terpisah. E2E dijalankan hanya pada Compose project/database/volume terisolasi `berkasly-m4-e2e`.
+**Konsekuensi:** Pada rollout awal 2026-12-22 migration `0003_user_settings_totp` applied, web/worker sehat, seluruh service production healthy, endpoint `/api/health` → 200; unauthenticated TOTP endpoint → 401. Runtime metrics snapshot mencakup queue, failure, disk/RSS. Backup/disk timers aktif. Pada saat snapshot ini, alert disk masih log-local karena webhook kosong; aktivasi relay Telegram setelahnya dicatat di ADR-0056. E2E terisolasi lulus lima spec; CI pada commit target, job-duration production pasca-rollout, dan login/aktivasi TOTP owner belum diverifikasi.
+**Bukti:** Backup `/var/backups/berkasly/berkasly-20261221T234942Z.dump.gz` lulus pemeriksaan integritas; image rollback `berkasly-web:m4-predeploy-20261222` dan `berkasly-worker:m4-predeploy-20261222`; candidate Linux ARM64; runner E2E exit 0.
+
+## ADR-0055 — Override mysql2 transitive Prisma untuk advisory GHSA-f763-mv98-7rv9
+**Status:** Diterima · 2026-12-22
+**Konteks:** `pnpm audit --audit-level high` menemukan SQL injection advisory GHSA-f763-mv98-7rv9 pada `mysql2@3.24.4` yang ditarik Prisma 7.10.1; affected versions `<=3.24.6`, patched `>=3.25.0`.
+**Alternatif:** Mengabaikan advisory transitive atau mengganti Prisma major ditolak; kedua jalur lebih berisiko daripada pembaruan patch mysql2.
+**Keputusan:** Pakai workspace override `mysql2: 3.25.0` dan regenerasi `pnpm-lock.yaml` menggunakan pnpm 12.30.1. Registry menyatakan Node `>=8.0`; pnpm audit high threshold lulus setelah override.
+**Konsekuensi:** Prisma tetap pada versi 7.10.1 dan graph memakai patched mysql2. Satu temuan low tetap ada di dependency tree; gerbang audit CI hanya memblokir high/critical. Build/redeploy dibutuhkan agar production image menerima lockfile patch setelah gerbang CI commit rilis lulus.
+**Bukti:** `pnpm audit --audit-level high` menghasilkan satu temuan low tanpa high; lockfile memuat `mysql2@3.25.0`.
+
+## ADR-0056 — Relay Telegram terbatas untuk alert eksternal
+**Status:** Diterima · 2026-12-22
+**Konteks:** Bot Telegram memerlukan format `sendMessage` dan koneksi internet keluar. Worker mengolah file tak tepercaya dan harus tetap berada pada jaringan tanpa egress; host disk alert juga harus dapat mengirim alert tanpa membuka port relay ke jaringan.
+**Alternatif:** Mengirim langsung dari worker ditolak karena memberi egress umum ke worker. Menyimpan bot token di `.env` utama ditolak karena nilai itu akan diwariskan ke web/worker. Membuka port relay pada semua interface ditolak karena tidak diperlukan.
+**Keputusan:** Service relay kecil Node stdlib berada pada jaringan egress khusus dan jaringan `alert-link` internal yang hanya menghubungkan worker/relay; relay mengautentikasi bearer token minimal 32 karakter, membatasi body dan panjang pesan, lalu menelepon endpoint Telegram tetap `sendMessage`. Host hanya mengakses port yang di-bind ke loopback. Bot token/chat ID berada di `.telegram-relay.env` mode `0600`, terpasang hanya di relay; token relay dipasang pada worker/relay dan dibaca host untuk disk alerts. Worker menekan alert aktif menjadi paling banyak satu per jenis per jam; disk host tetap memakai debounce satu jam.
+**Konsekuensi:** Alert Telegram memerlukan service tambahan dan akses internet relay; worker tetap tanpa egress. Token relay memberi hak mengirim alert ke chat terkonfigurasi; bot token tidak terpapar ke worker/web. Keberhasilan healthcheck bukan bukti delivery; kanal dinyatakan aktif hanya setelah pesan nyata diterima.
+**Bukti:** Unit tests mencakup autentikasi, format Telegram, form-urlencoded host alert, payload batas, dan kegagalan Telegram. Pada 2026-12-22, relay production `healthy`, host binding `127.0.0.1:12781`; Bot API menerima relay test, worker-container bearer test, dan host disk-script bearer test, dan owner mengonfirmasi pesan-pesan terlihat di chat Telegram. Worker image lama dipertahankan sebagai `berkasly-worker:m4-pre-alerts-20261222`; web dan service lain tidak direcreate. Disk host terukur `81%` pada threshold `80%`.
+
+## Template ADR
+```markdown
+## ADR-00NN — Judul singkat
+**Status:** Diusulkan | Diterima | Digantikan oleh ADR-00MM · YYYY-MM-DD
+**Konteks:** Masalah dan batasan (resource, ARM64, lisensi, keamanan).
+**Alternatif:** Opsi lain dan alasan ditolak.
+**Keputusan:** Apa yang dipilih.
+**Konsekuensi:** Dampak positif/negatif, tindak lanjut, cara membalikkan.
+**Bukti:** Benchmark / tautan hasil uji (bila ada).
+```

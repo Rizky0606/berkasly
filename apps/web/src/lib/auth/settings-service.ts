@@ -5,7 +5,6 @@ import {
   ErrorCode,
   generateRecoveryCodes,
   generateTotpSecret,
-  hashRecoveryCode,
   otpauthUrl,
   passwordChangeSchema,
   retentionSettingsSchema,
@@ -32,9 +31,10 @@ export interface SettingsDatabase {
       totpRecoveryHashes: unknown;
     } | null>;
     update(args: { where: { id: string }; data: Record<string, unknown> }): Promise<unknown>;
+    updateMany(args: { where: { id: string; totpEnabled: boolean; totpSecret?: string | null; totpRecoveryHashes?: { equals: string[] } }; data: Record<string, unknown> }): Promise<{ count: number }>;
   };
   session: {
-    findMany(args: { where: { userId: string }; orderBy?: { createdAt: 'desc' } }): Promise<Array<{ id: string; userAgent: string | null; ip: string | null; expiresAt: Date; createdAt: Date }>>;
+    findMany(args: { where: { userId: string; expiresAt: { gt: Date } }; orderBy?: { createdAt: 'desc' } }): Promise<Array<{ id: string; userAgent: string | null; ip: string | null; expiresAt: Date; createdAt: Date }>>;
     deleteMany(args: { where: { userId: string; id?: string; NOT?: { id: string } } }): Promise<unknown>;
   };
   auditEvent: {
@@ -78,14 +78,23 @@ export async function updateRetention(
   return getSettings(database, userId);
 }
 
-export async function listSessions(database: Pick<SettingsDatabase, 'session'>, userId: string) {
-  const sessions = await database.session.findMany({ where: { userId }, orderBy: { createdAt: 'desc' } });
+export async function listSessions(
+  database: Pick<SettingsDatabase, 'session'>,
+  userId: string,
+  currentSessionId: string,
+  now = new Date()
+) {
+  const sessions = await database.session.findMany({
+    where: { userId, expiresAt: { gt: now } },
+    orderBy: { createdAt: 'desc' }
+  });
   return sessions.map((session) => ({
     id: session.id,
     userAgent: session.userAgent,
     ip: session.ip,
     createdAt: session.createdAt.toISOString(),
-    expiresAt: session.expiresAt.toISOString()
+    expiresAt: session.expiresAt.toISOString(),
+    current: session.id === currentSessionId
   }));
 }
 
@@ -132,8 +141,15 @@ export async function startTotpEnrollment(
   email: string,
   context: AuthRequestContext
 ): Promise<TotpEnrollment> {
+  const user = await database.user.findUnique({ where: { id: userId } });
+  throwIfNoSecret(user);
+  if (user.totpEnabled) throw new AppError(ErrorCode.CONFLICT, '2FA aktif; verifikasi faktor saat ini sebelum mengganti pendaftaran.');
   const secret = generateTotpSecret();
-  await database.user.update({ where: { id: userId }, data: { totpSecret: secret, totpEnabled: false } });
+  const result = await database.user.updateMany({
+    where: { id: userId, totpEnabled: false },
+    data: { totpSecret: secret }
+  });
+  if (result.count === 0) throw new AppError(ErrorCode.CONFLICT, '2FA aktif; verifikasi faktor saat ini sebelum mengganti pendaftaran.');
   await database.auditEvent.create({ data: { userId, type: 'totp_enrollment_started', ip: context.ip } });
   return { secret, otpauthUrl: otpauthUrl(secret, email) };
 }
@@ -151,7 +167,8 @@ export async function enableTotp(
   database: SettingsDatabase,
   userId: string,
   input: unknown,
-  context: AuthRequestContext
+  context: AuthRequestContext,
+  recoverySecret: string
 ): Promise<TotpEnableResult> {
   const parsed = totpCodeSchema.safeParse(codeOf(input));
   if (!parsed.success) {
@@ -160,14 +177,16 @@ export async function enableTotp(
   const user = await database.user.findUnique({ where: { id: userId } });
   throwIfNoSecret(user);
   if (user.totpSecret === null) throw new AppError(ErrorCode.CONFLICT, 'Mulai pendaftaran 2FA terlebih dahulu.');
+  if (user.totpEnabled) throw new AppError(ErrorCode.CONFLICT, '2FA sudah aktif.');
   if (!verifyTotpCode(user.totpSecret, parsed.data, Date.now())) {
     throw new AppError(ErrorCode.VALIDATION_FAILED, 'Kode TOTP salah.');
   }
-  const codes = generateRecoveryCodes();
-  await database.user.update({
-    where: { id: userId },
+  const codes = generateRecoveryCodes(recoverySecret);
+  const result = await database.user.updateMany({
+    where: { id: userId, totpEnabled: false, totpSecret: user.totpSecret },
     data: { totpEnabled: true, totpRecoveryHashes: codes.map((entry) => entry.hash) }
   });
+  if (result.count === 0) throw new AppError(ErrorCode.CONFLICT, 'Pendaftaran 2FA berubah. Mulai kembali.');
   await database.auditEvent.create({ data: { userId, type: 'totp_enabled', ip: context.ip } });
   return { recoveryCodes: codes.map((entry) => entry.code) };
 }
@@ -176,7 +195,8 @@ export async function disableTotp(
   database: SettingsDatabase,
   userId: string,
   input: unknown,
-  context: AuthRequestContext
+  context: AuthRequestContext,
+  recoverySecret: string
 ): Promise<void> {
   const code = codeOf(input);
   const parsed = totpCodeSchema.safeParse(code);
@@ -186,28 +206,50 @@ export async function disableTotp(
     throw new AppError(ErrorCode.CONFLICT, '2FA belum aktif.');
   }
   // Disabling needs a valid code (or recovery code) so a hijacked session cannot do it.
-  const codeValid = (parsed.success && verifyTotpCode(user.totpSecret, parsed.data, Date.now()))
-    || (typeof code === 'string' && verifyRecoveryCode(code, user.totpRecoveryHashes));
-  if (!codeValid) {
+  const totpCodeValid = parsed.success && verifyTotpCode(user.totpSecret, parsed.data, Date.now());
+  const recoveryHashes = Array.isArray(user.totpRecoveryHashes)
+    && user.totpRecoveryHashes.every((entry): entry is string => typeof entry === 'string')
+    ? user.totpRecoveryHashes
+    : null;
+  const recoveryCode = typeof code === 'string' ? code.trim().toUpperCase() : '';
+  const recoveryCodeValid = recoveryHashes !== null && verifyRecoveryCode(recoveryCode, recoveryHashes, recoverySecret);
+  if (!totpCodeValid && !recoveryCodeValid) {
     throw new AppError(ErrorCode.VALIDATION_FAILED, 'Kode tidak valid.');
   }
-  await database.user.update({ where: { id: userId }, data: { totpSecret: null, totpEnabled: false, totpRecoveryHashes: null } });
+  const result = await database.user.updateMany({
+    where: {
+      id: userId,
+      totpEnabled: true,
+      totpSecret: user.totpSecret,
+      ...(totpCodeValid ? {} : { totpRecoveryHashes: { equals: recoveryHashes! } })
+    },
+    data: { totpSecret: null, totpEnabled: false, totpRecoveryHashes: null }
+  });
+  if (result.count === 0) throw new AppError(ErrorCode.CONFLICT, 'Faktor 2FA berubah. Coba lagi.');
   await database.auditEvent.create({ data: { userId, type: 'totp_disabled', ip: context.ip } });
 }
 
 export async function consumeRecoveryCode(
   database: Pick<SettingsDatabase, 'user'>,
   userId: string,
-  code: string
+  code: string,
+  recoverySecret: string
 ): Promise<boolean> {
   const user = await database.user.findUnique({ where: { id: userId } });
   throwIfNoSecret(user);
   if (!user.totpEnabled) return false;
+  const recoveryHashes = Array.isArray(user.totpRecoveryHashes)
+    && user.totpRecoveryHashes.every((entry): entry is string => typeof entry === 'string')
+    ? user.totpRecoveryHashes
+    : null;
   const codeParsed = totpRecoveryCodeSchema.safeParse(code.trim().toUpperCase());
-  if (!codeParsed.success || !verifyRecoveryCode(codeParsed.data, user.totpRecoveryHashes)) return false;
-  const remaining = removeRecoveryCode(codeParsed.data, user.totpRecoveryHashes);
-  await database.user.update({ where: { id: userId }, data: { totpRecoveryHashes: remaining } });
-  return true;
+  if (recoveryHashes === null || !codeParsed.success || !verifyRecoveryCode(codeParsed.data, recoveryHashes, recoverySecret)) return false;
+  const remaining = removeRecoveryCode(codeParsed.data, recoveryHashes, recoverySecret);
+  const result = await database.user.updateMany({
+    where: { id: userId, totpEnabled: true, totpRecoveryHashes: { equals: recoveryHashes } },
+    data: { totpRecoveryHashes: remaining }
+  });
+  return result.count === 1;
 }
 
 function throwIfNoSecret(user: { totpSecret: string | null; totpEnabled: boolean } | null): asserts user is { totpSecret: string | null; totpEnabled: boolean; totpRecoveryHashes: unknown } {

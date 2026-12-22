@@ -16,9 +16,11 @@ test.describe.serial('M4-05 alur PDF: merge dua PDF', () => {
       { name: 'bagian-a.pdf', mimeType: 'application/pdf', buffer: pdfA },
       { name: 'bagian-b.pdf', mimeType: 'application/pdf', buffer: pdfB }
     ]);
-    await expect(page.getByText('2 file')).toBeVisible();
+    await expect(page.getByText('2 file', { exact: true })).toBeVisible();
 
-    await page.getByRole('button', { name: 'Proses file' }).click();
+    const processButton = page.getByRole('button', { name: 'Proses file' });
+    await expect(processButton).toBeEnabled();
+    await processButton.click();
     await page.waitForURL(/\/jobs\//);
     await awaitJobStatus(page, 'Selesai');
 

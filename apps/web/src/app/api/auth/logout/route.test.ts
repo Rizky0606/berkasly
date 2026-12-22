@@ -5,7 +5,7 @@ const database = {
   session: {
     findUnique: vi.fn(async () => ({
       id: 'session-id',
-      expiresAt: new Date('2026-12-22T00:00:00Z'),
+      expiresAt: new Date('2099-01-01T00:00:00Z'),
       user: { id: 'owner', email: 'owner@example.com' }
     })),
     deleteMany: vi.fn()

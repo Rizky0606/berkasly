@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 
-import type { Logger } from '@berkasly/core';
+import { AppError, ErrorCode, type Logger } from '@berkasly/core';
 import type { PrismaClient } from '@berkasly/db';
 import { JobStatus } from '@berkasly/db';
 import { statfs } from 'node:fs/promises';
@@ -29,6 +29,7 @@ export interface MetricsDependencies {
   diskAlertPct: number;
   alertConsecutiveFailures: number;
   webhookUrl: string;
+  webhookToken: string;
   logger: Logger;
   postWebhook?: typeof postAlert;
   now?: () => Date;
@@ -49,7 +50,7 @@ async function cgroupPeakRssMb(): Promise<number | null> {
   return null;
 }
 
-export async function collectMetrics(dependencies: Omit<MetricsDependencies, 'postWebhook' | 'logger'>): Promise<MetricsSnapshot> {
+export async function collectMetrics(dependencies: Omit<MetricsDependencies, 'postWebhook' | 'logger' | 'webhookUrl' | 'webhookToken'>): Promise<MetricsSnapshot> {
   const now = dependencies.now?.() ?? new Date();
   const [queueCounts, failedLast24h, jobs, filesystem, peak] = await Promise.all([
     dependencies.queues.counts(),
@@ -93,11 +94,17 @@ export function evaluateAlerts(snapshot: MetricsSnapshot, dependencies: Pick<Met
   return alerts;
 }
 
-export async function postAlert(url: string, alert: Alert): Promise<void> {
-  await fetch(url, {
+export async function postAlert(url: string, alert: Alert, token = ''): Promise<void> {
+  const response = await fetch(url, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: {
+      'content-type': 'application/json',
+      ...(token === '' ? {} : { authorization: `Bearer ${token}` })
+    },
     body: JSON.stringify({ content: `[berkasly] ${alert.kind}: ${alert.message}`, text: `[berkasly] ${alert.kind}: ${alert.message}` }),
     signal: AbortSignal.timeout(10_000)
   });
+  if (!response.ok) {
+    throw new AppError(ErrorCode.INTERNAL, 'Alert webhook delivery failed.', { details: { status: response.status } });
+  }
 }

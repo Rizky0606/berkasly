@@ -23,7 +23,7 @@ const client = new Client({ connectionString: requireEnv('E2E_DATABASE_URL') });
 await client.connect();
 try {
   await client.query(
-    'INSERT INTO "User" ("id", "email", "passwordHash", "createdAt", "updatedAt") VALUES ($1, $2, $3, now(), now()) ON CONFLICT ("email") DO UPDATE SET "passwordHash" = EXCLUDED."passwordHash"',
+    'INSERT INTO "User" ("id", "email", "passwordHash", "createdAt") VALUES ($1, $2, $3, now()) ON CONFLICT ("email") DO UPDATE SET "passwordHash" = EXCLUDED."passwordHash", "totpSecret" = NULL, "totpEnabled" = false, "totpRecoveryHashes" = NULL',
     [randomUUID(), email, passwordHash]
   );
   const count = await client.query('SELECT count(*)::int AS n FROM "User"');

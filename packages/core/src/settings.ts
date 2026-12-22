@@ -27,7 +27,7 @@ export const passwordChangeSchema = z.object({
 });
 
 export const totpCodeSchema = z.string().regex(/^\d{6}$/u, 'Kode TOTP harus 6 digit.');
-export const totpRecoveryCodeSchema = z.string().regex(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/u, 'Kode cadangan tidak valid.');
+export const totpRecoveryCodeSchema = z.string().regex(/^[A-F0-9]{8}-[A-F0-9]{8}$/u, 'Kode cadangan tidak valid.');
 
 export function encodeBase32(input: Uint8Array): string {
   let bits = 0;
@@ -98,27 +98,32 @@ export function otpauthUrl(secret: string, email: string, issuer = 'Berkasly'): 
   return `otpauth://totp/${label}?${params.toString()}`;
 }
 
-export function generateRecoveryCodes(count = RECOVERY_CODE_COUNT): Array<{ code: string; hash: string }> {
+export function generateRecoveryCodes(secret: string, count = RECOVERY_CODE_COUNT): Array<{ code: string; hash: string }> {
   return Array.from({ length: count }, () => {
-    const code = `${randomBytes(2).toString('hex').toUpperCase()}-${randomBytes(2).toString('hex').toUpperCase()}`;
-    return { code, hash: hashRecoveryCode(code) };
+    const code = `${randomBytes(4).toString('hex').toUpperCase()}-${randomBytes(4).toString('hex').toUpperCase()}`;
+    return { code, hash: hashRecoveryCode(code, secret) };
   });
 }
 
-// Recovery codes are low-entropy, so they get a keyed digest (HMAC) instead of
-// a plain hash — enough for a single-owner self-hosted deployment.
-export function hashRecoveryCode(code: string, secret = 'berkasly-recovery'): string {
+// Recovery codes use a deployment-specific keyed digest and 64 bits per code.
+export function hashRecoveryCode(code: string, secret: string): string {
   return createHmac('sha256', secret).update(code, 'utf8').digest('hex');
 }
 
-export function verifyRecoveryCode(code: string, hashes: unknown): boolean {
+export function verifyRecoveryCode(code: string, hashes: unknown, secret: string): boolean {
   if (!Array.isArray(hashes)) return false;
-  const digest = hashRecoveryCode(code);
-  return hashes.some((entry) => typeof entry === 'string' && entry === digest);
+  const digest = Buffer.from(hashRecoveryCode(code, secret), 'hex');
+  let matched = false;
+  for (const entry of hashes) {
+    if (typeof entry !== 'string' || !/^[0-9a-f]{64}$/u.test(entry)) continue;
+    const candidate = Buffer.from(entry, 'hex');
+    matched = timingSafeEqual(candidate, digest) || matched;
+  }
+  return matched;
 }
 
-export function removeRecoveryCode(code: string, hashes: unknown): string[] {
+export function removeRecoveryCode(code: string, hashes: unknown, secret: string): string[] {
   if (!Array.isArray(hashes)) return [];
-  const digest = hashRecoveryCode(code);
+  const digest = hashRecoveryCode(code, secret);
   return hashes.filter((entry): entry is string => typeof entry === 'string' && entry !== digest);
 }

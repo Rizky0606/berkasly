@@ -43,19 +43,24 @@ describe('TOTP (RFC 6238)', () => {
 
 describe('recovery codes', () => {
   it('generates verifiable single-use codes', () => {
-    const codes = generateRecoveryCodes(4);
+    const key = 'deployment secret';
+    const codes = generateRecoveryCodes(key, 4);
     expect(codes).toHaveLength(4);
+    expect(codes[0]?.code).toMatch(/^[A-F0-9]{8}-[A-F0-9]{8}$/u);
     const hashes = codes.map((entry) => entry.hash);
-    expect(verifyRecoveryCode(codes[0]!.code, hashes)).toBe(true);
-    expect(verifyRecoveryCode(codes[0]!.code.toLowerCase(), hashes)).toBe(false);
-    expect(verifyRecoveryCode('AAAA-BBBB', hashes)).toBe(false);
-    expect(removeRecoveryCode(codes[1]!.code, hashes)).toHaveLength(3);
-    expect(verifyRecoveryCode(codes[0]!.code, removeRecoveryCode(codes[1]!.code, hashes))).toBe(true);
+    expect(verifyRecoveryCode(codes[0]!.code, hashes, key)).toBe(true);
+    expect(verifyRecoveryCode(codes[0]!.code, hashes, 'different key')).toBe(false);
+    expect(verifyRecoveryCode(codes[0]!.code.toLowerCase(), hashes, key)).toBe(false);
+    expect(verifyRecoveryCode('AAAA-BBBB', hashes, key)).toBe(false);
+    expect(removeRecoveryCode(codes[1]!.code, hashes, key)).toHaveLength(3);
+    expect(verifyRecoveryCode(codes[0]!.code, removeRecoveryCode(codes[1]!.code, hashes, key), key)).toBe(true);
   });
 
-  it('hashes deterministically with HMAC', () => {
-    expect(hashRecoveryCode('ABCD-2345')).toBe(hashRecoveryCode('ABCD-2345'));
-    expect(hashRecoveryCode('ABCD-2345')).not.toBe(hashRecoveryCode('ABCD-2346'));
-    expect(hashRecoveryCode('ABCD-2345')).toMatch(/^[0-9a-f]{64}$/u);
+  it('hashes deterministically with a deployment key', () => {
+    const key = 'deployment secret';
+    expect(hashRecoveryCode('ABCD-2345', key)).toBe(hashRecoveryCode('ABCD-2345', key));
+    expect(hashRecoveryCode('ABCD-2345', key)).not.toBe(hashRecoveryCode('ABCD-2345', 'other key'));
+    expect(hashRecoveryCode('ABCD-2345', key)).not.toBe(hashRecoveryCode('ABCD-2346', key));
+    expect(hashRecoveryCode('ABCD-2345', key)).toMatch(/^[0-9a-f]{64}$/u);
   });
 });

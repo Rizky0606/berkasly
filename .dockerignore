@@ -6,6 +6,7 @@ coverage
 .git
 .env
 .env.*
+.telegram-relay.env
 !.env.example
 data
 *.log
