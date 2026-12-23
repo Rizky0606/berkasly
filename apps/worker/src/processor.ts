@@ -18,6 +18,7 @@ import {
   type Logger,
   type ProcessingLimits,
   safeExec,
+  createGotenbergDocToPdfAdapter,
   type StorageDriver
 } from '@berkasly/core';
 import { FileRole, JobStatus, type Prisma, type PrismaClient } from '@berkasly/db';
@@ -25,7 +26,7 @@ import { FileRole, JobStatus, type Prisma, type PrismaClient } from '@berkasly/d
 import { Semaphore } from './semaphore.js';
 import { createPdfThumbnail } from './verify/pdf.js';
 import { createImageThumbnail } from './verify/image.js';
-import { verifyOutput, type VerifiedOutput } from './verify.js';
+import { MAX_OFFICE_OUTPUT_BYTES, verifyOutput, type VerifiedOutput } from './verify.js';
 
 interface StoredFileRecord {
   id: string;
@@ -59,8 +60,8 @@ type ProcessorDatabase = Pick<PrismaClient, 'job' | 'storedFile' | 'user'>;
 type ProcessorConfig = Pick<BerkaslyConfig,
   'WORK_DIR' | 'MAX_UPLOAD_MB' | 'MAX_BATCH_FILES' | 'MAX_PDF_PAGES'
   | 'MAX_IMAGE_MEGAPIXELS' | 'ZIP_MAX_ENTRIES' | 'ZIP_MAX_RATIO' | 'ZIP_MAX_TOTAL_MB'
-  | 'OUTPUT_TTL_HOURS' | 'TIMEOUT_DOC_TO_PDF_S' | 'TIMEOUT_PDF_COMPRESS_S'
-  | 'TIMEOUT_IMAGE_S' | 'TIMEOUT_PDF_TO_IMAGES_S' | 'TIMEOUT_TARGET_SIZE_S'
+  | 'OUTPUT_TTL_HOURS' | 'GOTENBERG_URL' | 'TIMEOUT_DOC_TO_PDF_S' | 'TIMEOUT_PDF_COMPRESS_S'
+  | 'TIMEOUT_IMAGE_S' | 'TIMEOUT_PDF_TO_IMAGES_S' | 'TIMEOUT_PDF_OCR_S' | 'TIMEOUT_PDF_TO_OFFICE_S' | 'TIMEOUT_TARGET_SIZE_S'
 >;
 
 export interface ProcessorDependencies {
@@ -72,6 +73,7 @@ export interface ProcessorDependencies {
   config: ProcessorConfig;
   pdfExecutor?: typeof safeExec;
   previewExecutor?: typeof safeExec;
+  officePreviewAdapter?: Adapter<Record<string, never>>;
   now?: () => Date;
 }
 
@@ -122,6 +124,8 @@ function timeoutSecondsForOperation(operation: string, config: ProcessorConfig):
   if (operation === 'pdf.compress') return config.TIMEOUT_PDF_COMPRESS_S;
   if (operation === 'compress.target_size') return config.TIMEOUT_TARGET_SIZE_S;
   if (operation === 'pdf.to_images') return config.TIMEOUT_PDF_TO_IMAGES_S;
+  if (operation === 'pdf.ocr') return config.TIMEOUT_PDF_OCR_S;
+  if (operation === 'pdf.to_docx' || operation === 'pdf.to_xlsx') return config.TIMEOUT_PDF_TO_OFFICE_S;
   if (operation === 'archive.zip_create' || operation === 'archive.zip_extract') return ARCHIVE_TIMEOUT_SECONDS;
   return config.TIMEOUT_IMAGE_S;
 }
@@ -131,6 +135,7 @@ function limitsFromConfig(config: ProcessorConfig): ProcessingLimits {
     maxUploadBytes: config.MAX_UPLOAD_MB * 1024 * 1024,
     maxBatchFiles: config.MAX_BATCH_FILES,
     maxPdfPages: config.MAX_PDF_PAGES,
+    maxOcrRuntimeMs: config.TIMEOUT_PDF_OCR_S * 1000,
     maxImagePixels: config.MAX_IMAGE_MEGAPIXELS * 1_000_000,
     zipMaxEntries: config.ZIP_MAX_ENTRIES,
     zipMaxRatio: config.ZIP_MAX_RATIO,
@@ -290,7 +295,10 @@ async function persistOutputs(
       const id = outputIds.get(verified.output.path) ?? randomUUID();
       const storageKey = createStorageKey(verified.output.role === 'PREVIEW' ? 'previews' : 'outputs', now, id);
       const stored = await dependencies.storage.putFromLocal(storageKey, verified.output.path, {
-        maxBytes: dependencies.config.MAX_UPLOAD_MB * 1024 * 1024
+        maxBytes: verified.mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+          || verified.mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          ? MAX_OFFICE_OUTPUT_BYTES
+          : dependencies.config.MAX_UPLOAD_MB * 1024 * 1024
       });
       created.push({ id, storageKey });
       const file = await dependencies.database.storedFile.create({
@@ -503,12 +511,17 @@ export async function processJob(
         await updateStage(dependencies.database, job.id, 'verifying');
         const verified: VerifiedOutput[] = [];
         for (const output of result.outputs) {
-          verified.push(await verifyOutput(output, item.workDir, {
+          const checked = await verifyOutput(output, item.workDir, {
             pdfExecutor: dependencies.pdfExecutor,
             signal: abort.controller.signal,
-            maxPdfPages: dependencies.config.MAX_PDF_PAGES,
+            maxPdfPages: output.mime === 'application/pdf'
+              ? Math.min(dependencies.config.MAX_PDF_PAGES, 50)
+              : dependencies.config.MAX_PDF_PAGES,
             maxImagePixels: dependencies.config.MAX_IMAGE_MEGAPIXELS * 1_000_000
-          }));
+          });
+          verified.push(checked);
+          if (checked.officeTableCount !== undefined) metrics.docxTableCount = checked.officeTableCount;
+          if (checked.officeSheetCount !== undefined) metrics.xlsxSheetCount = checked.officeSheetCount;
         }
         if (verified.length === 0) throw new AppError(ErrorCode.OUTPUT_INVALID, 'Adapter tidak menghasilkan output.');
         for (const verifiedOutput of verified) {
@@ -517,6 +530,44 @@ export async function processJob(
         await ensureRunning(dependencies.database, job.id);
         await updateStage(dependencies.database, job.id, 'previewing');
         const previews: VerifiedOutput[] = [];
+        const officeOutputs = verified.filter((output) => output.output.role === 'OUTPUT'
+          && (output.mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+            || output.mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
+        if (officeOutputs.length > 0) {
+          const officePreviewAdapter = dependencies.officePreviewAdapter
+            ?? createGotenbergDocToPdfAdapter(dependencies.config.GOTENBERG_URL);
+          for (const officeOutput of officeOutputs) {
+            const officeInput: AdapterInputFile = {
+              id: randomUUID(),
+              path: officeOutput.output.path,
+              mime: officeOutput.mime,
+              sizeBytes: officeOutput.sizeBytes,
+              originalName: officeOutput.output.suggestedName
+            };
+            const previewResult = await officePreviewAdapter.run({
+              jobId: job.id,
+              workDir: item.workDir,
+              inputs: [officeInput],
+              options: officePreviewAdapter.optionsSchema.parse({}),
+              signal: abort.controller.signal,
+              limits,
+              logger: dependencies.logger,
+              progress: async () => updateStage(dependencies.database, job.id, 'previewing')
+            });
+            if (previewResult.outputs.length !== 1 || previewResult.outputs[0]?.mime !== 'application/pdf') {
+              throw new AppError(ErrorCode.OUTPUT_INVALID, 'Preview PDF hasil Office tidak valid.');
+            }
+            const pdfOutput = previewResult.outputs[0];
+            const preview = await verifyOutput({ ...pdfOutput, role: 'PREVIEW' }, item.workDir, {
+              pdfExecutor: dependencies.pdfExecutor,
+              signal: abort.controller.signal,
+              maxPdfPages: Math.min(dependencies.config.MAX_PDF_PAGES, 50)
+            });
+            preview.sourcePath = officeOutput.output.path;
+            previews.push(preview);
+            if (preview.pageCount !== undefined) metrics.resultPageCount = preview.pageCount;
+          }
+        }
         for (const verifiedOutput of verified) {
           if (verifiedOutput.output.role !== 'OUTPUT' || verifiedOutput.mime !== 'application/pdf') continue;
           const thumbnail = await createPdfThumbnail(
@@ -602,12 +653,15 @@ export async function processJob(
       throw firstFileError ?? new AppError(ErrorCode.INTERNAL, 'Terjadi kesalahan internal.');
     }
     await ensureRunning(dependencies.database, job.id);
+    const finishedAt = now();
+    const durationMs = finishedAt.getTime() - startedAt.getTime();
+    metrics.durationMs = durationMs;
     const completed = await dependencies.database.job.updateMany({
       where: { id: job.id, status: JobStatus.RUNNING },
       data: {
         status: JobStatus.COMPLETED,
         stage: null,
-        finishedAt: now(),
+        finishedAt,
         warnings: warnings as unknown as Prisma.InputJsonValue,
         metrics: metrics as unknown as Prisma.InputJsonValue
       }
@@ -617,7 +671,7 @@ export async function processJob(
      dependencies.logger.info({
        jobId: job.id,
        operation: job.operation,
-       durationMs: now().getTime() - startedAt.getTime(),
+       durationMs,
        filesTotal: job.inputs.length,
        filesCompleted: successfulFiles
      }, 'Job completed');

@@ -14,10 +14,10 @@ describe('tool catalog', () => {
       'text-to-pdf'
     ]);
     expect(documentTools.every((tool) => tool.operation === 'doc.to_pdf')).toBe(true);
-    expect(tools.filter((tool) => !['compress-pdf', 'compress-target-size', 'compress-pdf-target-size', 'merge-pdf', 'split-pdf', 'extract-pdf-pages', 'rotate-pdf', 'reorder-pdf', 'pdf-to-images', 'create-zip', 'extract-zip'].includes(tool.slug))
+    expect(tools.filter((tool) => !['compress-pdf', 'compress-target-size', 'compress-pdf-target-size', 'merge-pdf', 'split-pdf', 'extract-pdf-pages', 'rotate-pdf', 'reorder-pdf', 'pdf-to-images', 'ocr-pdf', 'pdf-to-docx', 'pdf-to-xlsx', 'create-zip', 'extract-zip'].includes(tool.slug))
       .every((tool) => tool.maxFiles === 10 && tool.maxUploadMb === 100)).toBe(true);
     expect(tools.every((tool) => tool.options.type === 'object' && tool.options.additionalProperties === false)).toBe(true);
-    expect(JSON.parse(JSON.stringify(tools))).toHaveLength(22);
+    expect(JSON.parse(JSON.stringify(tools))).toEqual(tools);
   });
 
   it('describes PDF and target-size compression tools', () => {
@@ -89,6 +89,15 @@ describe('tool catalog', () => {
       accepts: ['application/pdf'],
       maxFiles: 1,
       options: { properties: { format: { enum: ['png', 'jpeg'], default: 'png' }, dpi: { minimum: 72, maximum: 300, default: 150 }, ranges: {} } }
+    });
+
+    expect(getToolBySlug('pdf-to-docx')).toMatchObject({ operation: 'pdf.to_docx', category: 'pdf', accepts: ['application/pdf'], maxFiles: 1, maxUploadMb: 100, options: { properties: {}, additionalProperties: false } });
+    expect(getToolBySlug('pdf-to-xlsx')).toMatchObject({ operation: 'pdf.to_xlsx', category: 'pdf', accepts: ['application/pdf'], maxFiles: 1, maxUploadMb: 100, options: { properties: {}, additionalProperties: false } });
+    expect(getToolBySlug('ocr-pdf')).toMatchObject({
+      operation: 'pdf.ocr',
+      accepts: ['application/pdf'],
+      maxFiles: 1,
+      options: { properties: { language: { enum: ['ind+eng', 'ind', 'eng'], default: 'ind+eng' } } }
     });
   });
 

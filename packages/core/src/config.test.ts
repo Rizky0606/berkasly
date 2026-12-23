@@ -39,6 +39,8 @@ const VALID_ENV = {
   TIMEOUT_PDF_COMPRESS_S: '180',
   TIMEOUT_IMAGE_S: '60',
   TIMEOUT_PDF_TO_IMAGES_S: '120',
+  TIMEOUT_PDF_OCR_S: '600',
+  TIMEOUT_PDF_TO_OFFICE_S: '600',
   TIMEOUT_TARGET_SIZE_S: '240',
   HEIF_ENABLED: 'false'
 } as const;
@@ -64,6 +66,8 @@ describe('loadConfig', () => {
     environment.HEIF_ENABLED = undefined;
     environment.SHARP_CONCURRENCY = undefined;
     environment.SHARP_CACHE_MEMORY_MB = undefined;
+    environment.TIMEOUT_PDF_OCR_S = undefined;
+    environment.TIMEOUT_PDF_TO_OFFICE_S = undefined;
 
     const config = loadConfig(environment);
 
@@ -72,6 +76,8 @@ describe('loadConfig', () => {
     expect(config.HEIF_ENABLED).toBe(false);
     expect(config.SHARP_CONCURRENCY).toBe(2);
     expect(config.SHARP_CACHE_MEMORY_MB).toBe(100);
+    expect(config.TIMEOUT_PDF_OCR_S).toBe(600);
+    expect(config.TIMEOUT_PDF_TO_OFFICE_S).toBe(600);
   });
 
   it('enables HEIF only when explicitly configured', () => {

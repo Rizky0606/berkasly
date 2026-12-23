@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type * as PdfJsTypes from 'pdfjs-dist';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 
@@ -77,6 +77,7 @@ function PagePlaceholder({ pageNumber, width, height }: Readonly<{ pageNumber: n
 }
 
 function PdfDocumentViewer({ fileUrl, fileName, pageCount }: Readonly<{ fileUrl: string; fileName: string; pageCount?: number }>) {
+  const headingId = useId();
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -193,9 +194,9 @@ function PdfDocumentViewer({ fileUrl, fileName, pageCount }: Readonly<{ fileUrl:
   if (totalPages < 1) return <section className="pdf-viewer pdf-viewer-state" role="status"><p>{viewerMessages.unavailable}</p></section>;
 
   return (
-    <section className="pdf-viewer" aria-labelledby="pdf-viewer-title">
+    <section className="pdf-viewer" aria-labelledby={headingId}>
       <div className="pdf-viewer-heading">
-        <div><p className="eyebrow">{viewerMessages.title}</p><h2 id="pdf-viewer-title">{fileName}</h2><p className="tool-muted">{viewerMessages.documentInfo(totalPages)}</p></div>
+        <div><p className="eyebrow">{viewerMessages.title}</p><h2 id={headingId}>{fileName}</h2><p className="tool-muted">{viewerMessages.documentInfo(totalPages)}</p></div>
         <div className="pdf-viewer-controls" role="toolbar" aria-label={viewerMessages.title}>
           <button type="button" className="button-secondary" onClick={() => changeZoom(-ZOOM_STEP)} aria-label={viewerMessages.zoomOut}  disabled={zoom <= MIN_ZOOM}>−</button>
           <span aria-live="polite">{viewerMessages.zoomValue(Math.round(zoom * 100))}</span>

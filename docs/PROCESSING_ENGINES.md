@@ -20,6 +20,9 @@ Angka limit/timeout adalah **titik awal**; ubah berdasarkan benchmark (`tools/be
 | `pdf.extract_pages` | PDF | PDF | QPDF | light | 60 dtk |
 | `pdf.reorder` | PDF | PDF | QPDF | light | 30 dtk |
 | `pdf.to_images` | PDF | PNG/JPG ×N (ZIP) | Poppler `pdftoppm` | light | 120 dtk |
+| `pdf.ocr` | PDF | PDF searchable | OCRmyPDF + Tesseract (Bookworm ARM64) | heavy | `TIMEOUT_PDF_OCR_S` (600 dtk) |
+| `pdf.to_docx` | PDF | DOCX | `docx-from-pdf==0.1.8` | heavy | 600 dtk |
+| `pdf.to_xlsx` | PDF | XLSX | `camelot-py==2.3.0` (lattice only) + `openpyxl==3.1.5` | heavy | 600 dtk |
 | `compress.target_size` | JPEG, PNG, WEBP, PDF | sama | loop di atas Sharp/Ghostscript | heavy (PDF) / light (gambar) | 240 dtk |
 | `archive.zip_create` | file apa pun yang valid | ZIP | Node.js `fs` + `zlib` (bounded streaming) | light | 120 dtk |
 | `archive.zip_extract` | ZIP | file-file (disimpan sebagai output) | Node.js ZIP parser + `fs`/`zlib`, pemeriksaan keamanan | light | 120 dtk |
@@ -33,6 +36,10 @@ Angka limit/timeout adalah **titik awal**; ubah berdasarkan benchmark (`tools/be
 | `MAX_UPLOAD_MB` | 100 | semua upload |
 | `MAX_BATCH_FILES` | 10 | file per job |
 | `MAX_PDF_PAGES` | 500 | semua operasi PDF |
+| Batas halaman OCR | 50 | `pdf.ocr` (lebih rendah dari `MAX_PDF_PAGES`) |
+| Batas halaman PDF→Office | `min(MAX_PDF_PAGES, 50)` | `pdf.to_docx`, `pdf.to_xlsx` |
+| Batas ukuran output PDF→Office | 100 MiB | `pdf.to_docx`, `pdf.to_xlsx` |
+| Watchdog PDF→Office | 600 dtk | `pdf.to_docx`, `pdf.to_xlsx` |
 | `MAX_IMAGE_MEGAPIXELS` | 100 | gambar (set `limitInputPixels` Sharp) |
 | `ZIP_MAX_ENTRIES` | 1000 | ekstraksi ZIP |
 | `ZIP_MAX_RATIO` | 100 | rasio total-uncompressed / compressed |
@@ -112,7 +119,21 @@ gs -sDEVICE=pdfwrite -dCompatibilityLevel=1.4 -dPDFSETTINGS=<preset>
 - `pdfinfo` untuk metadata (halaman, ukuran, terenkripsi).
 - Thumbnail preview server-side: `pdftoppm -r 60 -f 1 -l 1 -png`; hanya halaman pertama yang dirender, dan hasilnya dipersist sebagai file privat role `PREVIEW`.
 
-### 3.6 Arsip
+### 3.6 OCRmyPDF + Tesseract
+- `pdf.ocr` menerima satu PDF dan bahasa `ind`, `eng`, atau `ind+eng` (default). Bahasa dan input tervalidasi sebelum engine lokal dipanggil; engine dijalankan lewat `safeExec` memakai argv tanpa shell, worker serial `--jobs 1`, OCRmyPDF `--skip-text` menjaga halaman yang telah memiliki teks, dan `--skip-big 50` menghindari halaman di atas 50 megapiksel.
+- Page count input dibaca dan PDF diuji dengan `qpdf --check`; jumlah halaman maksimal adalah `min(MAX_PDF_PAGES, 50)`. Tesseract timeout 120 detik per halaman, `TIMEOUT_PDF_OCR_S` membatasi job keseluruhan, pembatalan memakai signal `safeExec`, dan operasi kelas `heavy` memakai `HEAVY_SLOTS` semaphore.
+- OCRmyPDF, Tesseract `5.3.0-2`, dan traineddata Inggris `1:4.1.0-2` serta Indonesia `1:4.1.0-2` dipasang di image worker Debian Bookworm; runtime tidak membutuhkan network dan tidak menambah dependency JavaScript. Lisensi: OCRmyPDF MPL-2.0, Tesseract/traineddata Apache-2.0. Paket OS memperbesar image; bandingkan ukuran final ARM64 worker dalam laporan benchmark sebelum rollout.
+- Output PDF wajib regular, non-empty, lolos `qpdf --check`, dan mempertahankan tepat jumlah halaman input. Worker kemudian menjalankan verifikasi MIME/magic bytes dan membuat preview melalui alur PDF yang sudah ada. `pdftotext -layout -f 1 -l min(3, pages) -` memverifikasi text layer; kurang dari 20 karakter Unicode huruf/angka per sampel halaman menghasilkan warning aman `LOW_OCR_TEXT` yang meminta review. Ini sinyal teks sedikit, bukan diagnosis akurasi/gambar.
+- Scan yang telah punya lapisan teks dipertahankan tanpa OCR ulang; PDF original tidak ditimpa dan workDir dihapus worker. PDF terenkripsi/gagal dibaca, batas halaman, output tidak valid, timeout dan pembatalan menggunakan error aman masing-masing.
+
+### 3.7 PDF → DOCX/XLSX (M5-03)
+- Kedua operasi memvalidasi input terlebih dahulu dengan `qpdf --check` dan `qpdf --show-npages`; jumlah halaman harus positif dan tidak melebihi `min(MAX_PDF_PAGES, 50)`. Input terenkripsi/rusak ditolak sebelum konversi.
+- DOCX memakai `docx-from-pdf==0.1.8`; XLSX memakai `camelot-py==2.3.0` bersama `openpyxl==3.1.5`, dengan Camelot **lattice saja**. Keduanya memakai Python 3.11 di virtual environment worker; versi runtime dan transitive packages dipin di `infra/docker/worker.Dockerfile`, dan `python3`/`docx-from-pdf` dijalankan lewat `safeExec` dengan argv. XLSX hanya untuk tabel ber-garis yang terdeteksi: bukan OCR, bukan dukungan PDF scan/gambar, dan bukan klaim ekstraksi tabel umum.
+- Kedua operasi termasuk kelas `heavy` dan wajib memakai semaphore heavy bersama. Watchdog keseluruhan 600 detik dan output maksimal 100 MiB. Batas-batas ini adalah pengaman operasional, bukan jaminan kapasitas untuk setiap dokumen.
+- Worker memverifikasi struktur OOXML, CRC, batas ukuran, dan bagian wajib DOCX/XLSX sebelum menyimpan output. PDF preview hasil dibuat privat melalui Gotenberg dan disimpan tertaut ke file Office; DOCX/XLSX tetap artefak download-only. UI membandingkan preview PDF sumber dan hasil melalui route file terautentikasi, serta menampilkan jumlah halaman dan jumlah tabel/sheet yang terbaca. Tampilkan warning tersimpan `FIDELITY_MAY_DIFFER` untuk setiap hasil. Perbandingan bersifat indikatif; perbedaan tata letak/struktur dapat terjadi dan benchmark bukan jaminan fidelity.
+- Pengukuran kandidat terbatas pada PDF sintetis 3 halaman berisi dua tabel ruled per halaman dalam image Python 3.11 Bookworm terpisah untuk tiap engine; bukan image worker gabungan dan tidak membuktikan ARM64, kapasitas produksi, dokumen besar, atau worst-case resource. Rincian ada di `docs/bench/2026-12-23-pdf-office.md`.
+
+### 3.8 Arsip
 - Buat ZIP secara stream; hindari memuat semua ke memori. Nama entri disanitasi (tanpa path absolut/`..`), duplikat diberi akhiran.
 - Ekstrak: tolak entri dengan `..`, path absolut, symlink; hitung total ukuran dan rasio sebelum menulis; berhenti di batas.
 

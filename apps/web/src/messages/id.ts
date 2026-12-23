@@ -87,7 +87,7 @@ export const messages = {
       'image.resize': 'Ubah ukuran gambar', 'image.compress': 'Kompres gambar', 'image.strip_metadata': 'Bersihkan metadata',
       'image.to_pdf': 'Gambar ke PDF', 'pdf.compress': 'Kompres PDF', 'compress.target_size': 'Kompres ke ukuran target',
       'pdf.merge': 'Gabungkan PDF', 'pdf.split': 'Pecah PDF', 'pdf.extract_pages': 'Ekstrak halaman',
-      'pdf.rotate': 'Putar PDF', 'pdf.reorder': 'Urutkan PDF', 'pdf.to_images': 'PDF ke gambar',
+      'pdf.rotate': 'Putar PDF', 'pdf.reorder': 'Urutkan PDF', 'pdf.to_images': 'PDF ke gambar', 'pdf.ocr': 'PDF searchable',
       'archive.zip_create': 'Buat ZIP', 'archive.zip_extract': 'Ekstrak ZIP'
     },
     statuses: { QUEUED: 'Dalam antrean', RUNNING: 'Berjalan', COMPLETED: 'Selesai', FAILED: 'Gagal', CANCELLED: 'Dibatalkan' }
@@ -258,6 +258,19 @@ export const messages = {
     retrying: 'Menyiapkan ulang…',
     reload: 'Muat ulang',
     warningTitle: 'Peringatan',
+    officeComparison: {
+      eyebrow: 'Perbandingan indikatif',
+      title: 'Sumber PDF dan hasil konversi',
+      description: 'Perbandingan jumlah halaman dan tabel hanya indikatif, bukan jaminan kesetiaan tata letak atau isi.',
+      sourcePages: 'Halaman PDF sumber',
+      resultPages: 'Halaman PDF hasil',
+      sourceTables: 'Tabel bergaris terdeteksi',
+      sourcePdf: 'PDF sumber',
+      resultPdf: 'Preview PDF hasil konversi',
+      fidelityWarning: 'Tata letak dan hasil konversi mungkin berbeda dari dokumen asli.'
+    },
+    docxTableCount: 'Tabel di DOCX',
+    xlsxSheetCount: 'Lembar di XLSX',
     summaryTitle: 'Ringkasan hasil',
     sizeSummary: 'Ukuran awal → hasil',
     reduction: 'Penghematan ukuran',

@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { truncate } from 'node:fs/promises';
 
 import { AppError, ErrorCode } from '@berkasly/core';
 import sharp from 'sharp';
@@ -9,9 +10,107 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { verifyOutput, type PdfExecutor } from './verify.js';
 import { createPdfThumbnail, verifyPdf } from './verify/pdf.js';
 import { createImageThumbnail } from './verify/image.js';
+import { DOCX_MIME, MAX_OFFICE_OUTPUT_BYTES, XLSX_MIME } from './verify/ooxml.js';
 
 const PDF = Buffer.from('%PDF-1.7\nfixture\n', 'ascii');
 const roots: string[] = [];
+
+function checksum(bytes: Buffer): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ ((crc & 1) === 1 ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+interface ZipFixtureEntry {
+  name: string;
+  contents: string;
+  descriptor?: boolean;
+}
+
+function zip(entries: ZipFixtureEntry[], corruptDescriptor = false): Buffer {
+  const locals: Buffer[] = [];
+  const central: Buffer[] = [];
+  let localOffset = 0;
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name, 'utf8');
+    const contents = Buffer.from(entry.contents, 'utf8');
+    const crc = checksum(contents);
+    const descriptor = entry.descriptor ?? false;
+    const local = Buffer.alloc(30 + name.length + contents.length + (descriptor ? 16 : 0));
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(descriptor ? 0x0008 : 0, 6);
+    if (!descriptor) {
+      local.writeUInt32LE(crc, 14);
+      local.writeUInt32LE(contents.length, 18);
+      local.writeUInt32LE(contents.length, 22);
+    }
+    local.writeUInt16LE(name.length, 26);
+    name.copy(local, 30);
+    contents.copy(local, 30 + name.length);
+    if (descriptor) {
+      const descriptorOffset = 30 + name.length + contents.length;
+      local.writeUInt32LE(0x08074b50, descriptorOffset);
+      local.writeUInt32LE(corruptDescriptor ? (crc ^ 1) >>> 0 : crc, descriptorOffset + 4);
+      local.writeUInt32LE(contents.length, descriptorOffset + 8);
+      local.writeUInt32LE(contents.length, descriptorOffset + 12);
+    }
+    locals.push(local);
+
+    const record = Buffer.alloc(46 + name.length);
+    record.writeUInt32LE(0x02014b50, 0);
+    record.writeUInt16LE(20, 4);
+    record.writeUInt16LE(20, 6);
+    record.writeUInt16LE(descriptor ? 0x0008 : 0, 8);
+    record.writeUInt32LE(crc, 16);
+    record.writeUInt32LE(contents.length, 20);
+    record.writeUInt32LE(contents.length, 24);
+    record.writeUInt16LE(name.length, 28);
+    record.writeUInt32LE(localOffset, 42);
+    name.copy(record, 46);
+    central.push(record);
+    localOffset += local.length;
+  }
+  const directory = Buffer.concat(central);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(directory.length, 12);
+  eocd.writeUInt32LE(localOffset, 16);
+  return Buffer.concat([...locals, directory, eocd]);
+}
+
+function docxFixture(): Buffer {
+  return zip([
+    { name: '[Content_Types].xml', contents: '<Types><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>' },
+    { name: 'word/document.xml', contents: '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl></w:tbl><w:tbl></w:tbl></w:body></w:document>' }
+  ]);
+}
+
+function localHeaderOffset(bytes: Buffer, name: string): number {
+  const nameBytes = Buffer.from(name, 'utf8');
+  let searchFrom = 0;
+  while (searchFrom < bytes.byteLength) {
+    const nameOffset = bytes.indexOf(nameBytes, searchFrom);
+    if (nameOffset < 0) break;
+    const headerOffset = nameOffset - 30;
+    if (headerOffset >= 0 && bytes.readUInt32LE(headerOffset) === 0x04034b50) return headerOffset;
+    searchFrom = nameOffset + 1;
+  }
+  throw new Error(`ZIP local header not found for ${name}`);
+}
+
+function xlsxFixture(): Buffer {
+  return zip([
+    { name: '[Content_Types].xml', contents: '<Types><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>' },
+    { name: 'xl/workbook.xml', contents: '<workbook><sheets><sheet name="Sheet1" sheetId="1"/></sheets></workbook>' },
+    { name: 'xl/worksheets/sheet1.xml', contents: '<worksheet/>' }
+  ]);
+}
 
 async function fixture(): Promise<{ root: string; workDir: string; path: string }> {
   const root = await mkdtemp(join(tmpdir(), 'berkasly-verify-'));
@@ -47,6 +146,107 @@ async function imageFixture(): Promise<{ root: string; workDir: string; path: st
 }
 
 describe('PDF verifier and thumbnail', () => {
+  it('counts DOCX tables and XLSX sheets from verified XML entries', async () => {
+    const item = await fixture();
+    const docxPath = join(item.workDir, 'counted.docx');
+    const xlsxPath = join(item.workDir, 'counted.xlsx');
+    await writeFile(docxPath, docxFixture());
+    await writeFile(xlsxPath, zip([
+      { name: '[Content_Types].xml', contents: '<Types><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>' },
+      { name: 'xl/workbook.xml', contents: '<workbook><sheets><sheet name="Sheet1" sheetId="1"/><sheet name="Sheet2" sheetId="2"/></sheets></workbook>' },
+      { name: 'xl/worksheets/sheet1.xml', contents: '<worksheet/>' },
+      { name: 'xl/worksheets/sheet2.xml', contents: '<worksheet/>' }
+    ]));
+    expect(await verifyOutput(image(docxPath, DOCX_MIME), item.workDir)).toMatchObject({ officeTableCount: 2 });
+    expect(await verifyOutput(image(xlsxPath, XLSX_MIME), item.workDir)).toMatchObject({ officeSheetCount: 2 });
+  });
+
+  it('accepts structurally valid DOCX and XLSX packages', async () => {
+    const item = await fixture();
+    const docxPath = join(item.workDir, 'valid.docx');
+    const xlsxPath = join(item.workDir, 'valid.xlsx');
+    await writeFile(docxPath, docxFixture());
+    await writeFile(xlsxPath, xlsxFixture());
+    expect(await verifyOutput(image(docxPath, DOCX_MIME), item.workDir)).toMatchObject({ mime: DOCX_MIME });
+    expect(await verifyOutput(image(xlsxPath, XLSX_MIME), item.workDir)).toMatchObject({ mime: XLSX_MIME });
+  });
+
+  it('accepts OOXML entries with validated ZIP data descriptors', async () => {
+    const item = await fixture();
+    const path = join(item.workDir, 'descriptor.docx');
+    await writeFile(path, zip([
+      { name: '[Content_Types].xml', contents: '<Types><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>', descriptor: true },
+      { name: 'word/document.xml', contents: '<w:document><w:body/></w:document>', descriptor: true }
+    ]));
+    await expect(verifyOutput(image(path, DOCX_MIME), item.workDir)).resolves.toMatchObject({ officeTableCount: 0 });
+    await writeFile(path, zip([
+      { name: '[Content_Types].xml', contents: '<Types><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>', descriptor: true },
+      { name: 'word/document.xml', contents: '<w:document><w:body/></w:document>', descriptor: true }
+    ], true));
+    await expect(verifyOutput(image(path, DOCX_MIME), item.workDir)).rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+  });
+
+  it('rejects corrupt Office payload CRCs and local-header mismatches', async () => {
+    const item = await fixture();
+    const path = join(item.workDir, 'corrupt.docx');
+    const bytes = docxFixture();
+    const localOffset = localHeaderOffset(bytes, 'word/document.xml');
+    const nameLength = bytes.readUInt16LE(localOffset + 26);
+    const dataOffset = localOffset + 30 + nameLength + bytes.readUInt16LE(localOffset + 28);
+    bytes[dataOffset] = (bytes[dataOffset] ?? 0) ^ 1;
+    await writeFile(path, bytes);
+    await expect(verifyOutput(image(path, DOCX_MIME), item.workDir)).rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+
+    const badHeader = docxFixture();
+    const headerOffset = localHeaderOffset(badHeader, 'word/document.xml');
+    badHeader.writeUInt16LE(8, headerOffset + 8);
+    await writeFile(path, badHeader);
+    await expect(verifyOutput(image(path, DOCX_MIME), item.workDir)).rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+  });
+
+  it('rejects workbooks whose worksheet records and parts do not match', async () => {
+    const item = await fixture();
+    const path = join(item.workDir, 'mismatched.xlsx');
+    await writeFile(path, zip([
+      { name: '[Content_Types].xml', contents: '<Types><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>' },
+      { name: 'xl/workbook.xml', contents: '<workbook><sheets><sheet name="Sheet1" sheetId="1"/><sheet name="Sheet2" sheetId="2"/></sheets></workbook>' },
+      { name: 'xl/worksheets/sheet1.xml', contents: '<worksheet/>' }
+    ]));
+    await expect(verifyOutput(image(path, XLSX_MIME), item.workDir)).rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+  });
+
+  it('rejects non-ZIP trailing bytes after the central directory', async () => {
+    const item = await fixture();
+    const path = join(item.workDir, 'trailing.docx');
+    await writeFile(path, Buffer.concat([docxFixture(), Buffer.from('unexpected')]));
+    await expect(verifyOutput(image(path, DOCX_MIME), item.workDir)).rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+  });
+
+  it('rejects ZIP files missing required Office package parts', async () => {
+    const item = await fixture();
+    const path = join(item.workDir, 'incomplete.docx');
+    await writeFile(path, zip([{ name: '[Content_Types].xml', contents: '<Types/>' }]));
+    await expect(verifyOutput(image(path, DOCX_MIME), item.workDir))
+      .rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+
+    const badXlsxPath = join(item.workDir, 'incomplete.xlsx');
+    await writeFile(badXlsxPath, zip([
+      { name: '[Content_Types].xml', contents: '<Types/>' },
+      { name: 'xl/workbook.xml', contents: '<workbook/>' }
+    ]));
+    await expect(verifyOutput(image(badXlsxPath, XLSX_MIME), item.workDir))
+      .rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+  });
+
+  it('rejects Office outputs above the 100 MiB cap before ZIP parsing', async () => {
+    const item = await fixture();
+    const path = join(item.workDir, 'oversized.docx');
+    await writeFile(path, docxFixture());
+    await truncate(path, MAX_OFFICE_OUTPUT_BYTES + 1);
+    await expect(verifyOutput(image(path, DOCX_MIME), item.workDir))
+      .rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+  });
+
   it('verifies image metadata, dimensions, and format through Sharp', async () => {
     const item = await imageFixture();
     const verified = await verifyOutput(image(item.path, 'image/png'), item.workDir);

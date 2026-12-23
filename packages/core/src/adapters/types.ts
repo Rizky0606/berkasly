@@ -9,6 +9,8 @@ export interface ProcessingLimits {
   maxUploadBytes: number;
   maxBatchFiles: number;
   maxPdfPages: number;
+  /** Optional per-operation timeout override for adapters with a separately configured wall-clock limit. */
+  maxOcrRuntimeMs?: number;
   maxImagePixels: number;
   zipMaxEntries: number;
   zipMaxRatio: number;

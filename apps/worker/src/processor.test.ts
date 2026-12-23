@@ -18,6 +18,7 @@ import {
   createQpdfPdfRotateAdapter,
   createQpdfPdfReorderAdapter,
   createPopplerPdfToImagesAdapter,
+  createPdfOcrAdapter,
   createSharpImageCompressAdapter,
   createSharpImageConvertAdapter,
   createSharpImageResizeAdapter,
@@ -28,6 +29,8 @@ import {
   type AdapterContext,
   type AdapterResult,
   type ProcessingLimits,
+  type SafeExecOptions,
+  type SafeExecResult,
   imageToPdfAdapter,
   type ImageConvertExecutor,
   type PdfCompressExecutor
@@ -39,6 +42,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { processJob, type ProcessorDependencies } from './processor.js';
 import { Semaphore } from './semaphore.js';
 import type { PdfExecutor } from './verify/pdf.js';
+import { DOCX_MIME, XLSX_MIME } from './verify/ooxml.js';
 
 function thumbnailExecutor(): PdfExecutor {
   return async (_command, args) => {
@@ -106,11 +110,11 @@ function createDatabase(state: TestState): ProcessorDependencies['database'] {
   } as unknown as ProcessorDependencies['database'];
 }
 
-function makeAdapter(run: Adapter['run']): Adapter {
+function makeAdapter(run: Adapter<Record<string, never>>['run'], operation = 'noop.copy', resourceClass: Adapter['resourceClass'] = 'light'): Adapter<Record<string, never>> {
   return {
     id: randomUUID(),
-    operation: 'noop.copy',
-    resourceClass: 'light',
+    operation,
+    resourceClass,
     optionsSchema: noopCopyAdapter.optionsSchema,
     canHandle: (inputs) => inputs.length > 0,
     run
@@ -178,6 +182,8 @@ async function makeFixture(
     TIMEOUT_PDF_COMPRESS_S: 2,
     TIMEOUT_IMAGE_S: fixtureOptions.timeoutImageSeconds ?? 2,
     TIMEOUT_PDF_TO_IMAGES_S: 2,
+    TIMEOUT_PDF_OCR_S: 600,
+    TIMEOUT_PDF_TO_OFFICE_S: 600,
     TIMEOUT_TARGET_SIZE_S: 2
   } as ProcessorDependencies['config'];
   const dependencies: ProcessorDependencies = {
@@ -242,6 +248,77 @@ async function isPresent(path: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+function crc32(bytes: Buffer): number {
+  let crc = 0xffffffff;
+  for (const byte of bytes) {
+    crc ^= byte;
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ ((crc & 1) === 1 ? 0xedb88320 : 0);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function officePackage(entries: readonly { name: string; contents: string }[]): Buffer {
+  const locals: Buffer[] = [];
+  const central: Buffer[] = [];
+  let localOffset = 0;
+  for (const entry of entries) {
+    const name = Buffer.from(entry.name, 'utf8');
+    const contents = Buffer.from(entry.contents, 'utf8');
+    const crc = crc32(contents);
+    const local = Buffer.alloc(30 + name.length + contents.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(contents.length, 18);
+    local.writeUInt32LE(contents.length, 22);
+    local.writeUInt16LE(name.length, 26);
+    name.copy(local, 30);
+    contents.copy(local, 30 + name.length);
+    locals.push(local);
+
+    const record = Buffer.alloc(46 + name.length);
+    record.writeUInt32LE(0x02014b50, 0);
+    record.writeUInt16LE(20, 4);
+    record.writeUInt16LE(20, 6);
+    record.writeUInt32LE(crc, 16);
+    record.writeUInt32LE(contents.length, 20);
+    record.writeUInt32LE(contents.length, 24);
+    record.writeUInt16LE(name.length, 28);
+    record.writeUInt32LE(localOffset, 42);
+    name.copy(record, 46);
+    central.push(record);
+    localOffset += local.length;
+  }
+  const directory = Buffer.concat(central);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(directory.length, 12);
+  eocd.writeUInt32LE(localOffset, 16);
+  return Buffer.concat([...locals, directory, eocd]);
+}
+
+function docxPackage(): Buffer {
+  return officePackage([
+    { name: '[Content_Types].xml', contents: '<Types><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>' },
+    { name: 'word/document.xml', contents: '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl></w:tbl><w:tbl></w:tbl></w:body></w:document>' }
+  ]);
+}
+
+function xlsxPackage(): Buffer {
+  return officePackage([
+    { name: '[Content_Types].xml', contents: '<Types><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>' },
+    { name: 'xl/workbook.xml', contents: '<workbook><sheets><sheet name="Table1" sheetId="1"/><sheet name="Table2" sheetId="2"/></sheets></workbook>' },
+    { name: 'xl/worksheets/sheet1.xml', contents: '<worksheet/>' },
+    { name: 'xl/worksheets/sheet2.xml', contents: '<worksheet/>' }
+  ]);
+}
+
+async function validPdfBytes(): Promise<Buffer> {
+  return Buffer.from('%PDF-1.7\nprocessor fixture\n', 'ascii');
 }
 
 
@@ -526,6 +603,87 @@ async function isPresent(path: string): Promise<boolean> {
   });
 
 describe('processJob', () => {
+  it.each([
+    ['pdf.to_docx', 'report.docx', DOCX_MIME, docxPackage, 'docxTableCount'],
+    ['pdf.to_xlsx', 'report.xlsx', XLSX_MIME, xlsxPackage, 'xlsxSheetCount']
+  ] as const)('persists %s result and authenticated PDF preview with comparison metrics', async (operation, name, mime, packageBytes, resultCountMetric) => {
+    const pdf = await validPdfBytes();
+    const semaphoreSlots: number[] = [];
+    let semaphore: Semaphore | undefined;
+    const fixture = await makeFixture(makeAdapter(async (context) => {
+      if (semaphore !== undefined) semaphoreSlots.push(semaphore.availableSlots());
+      const outputPath = join(context.workDir, name);
+      await writeFile(outputPath, packageBytes());
+      return {
+        outputs: [{ path: outputPath, mime, suggestedName: name, role: 'OUTPUT' }],
+        warnings: [{ code: 'FIDELITY_MAY_DIFFER', message: 'Tata letak dan hasil konversi mungkin berbeda dari dokumen asli.' }],
+        metrics: { sourcePageCount: 1, sourceRuledTableCount: 2, sourceSheetCount: 2 }
+      };
+    }, operation, 'heavy'), {
+      operation, fixtureBytes: pdf, originalName: 'sumber.pdf', mime: 'application/pdf'
+    });
+    const renderedPdf = await validPdfBytes();
+    const previewSlots: number[] = [];
+    semaphore = fixture.dependencies.heavySemaphore;
+    fixture.dependencies.officePreviewAdapter = makeAdapter(async (context) => {
+      if (semaphore !== undefined) previewSlots.push(semaphore.availableSlots());
+      const path = join(context.workDir, 'office-preview.pdf');
+      await writeFile(path, renderedPdf);
+      return { outputs: [{ path, mime: 'application/pdf', suggestedName: 'report-preview.pdf', role: 'OUTPUT' }], warnings: [] };
+    });
+    fixture.dependencies.pdfExecutor = vi.fn<PdfExecutor>(async (_command, args = []) => ({
+      stdout: args[0] === '--show-npages' ? '1\n' : '', stderr: '', exitCode: 0, signal: null
+    }));
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation }, fixture.dependencies);
+      const output = fixture.state.outputs.find((file) => file.role === FileRole.OUTPUT);
+      const preview = fixture.state.outputs.find((file) => file.role === FileRole.PREVIEW);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.job.warnings).toEqual([expect.objectContaining({ code: 'FIDELITY_MAY_DIFFER' })]);
+      expect(fixture.state.job.metrics).toMatchObject({ sourcePageCount: 1, resultPageCount: 1, sourceRuledTableCount: 2, [resultCountMetric]: 2 });
+      expect(output).toMatchObject({ mime, originalName: name });
+      expect(preview).toMatchObject({ mime: 'application/pdf', sourceFileId: output?.id, pageCount: 1 });
+      expect(await fixture.storage.exists(String(output?.storageKey))).toBe(true);
+      expect(await fixture.storage.exists(String(preview?.storageKey))).toBe(true);
+      expect(semaphoreSlots).toEqual([0]);
+      expect(previewSlots).toEqual([0]);
+      expect(fixture.dependencies.heavySemaphore.availableSlots()).toBe(1);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('rolls back a DOCX job when the generated preview PDF fails verification', async () => {
+    const pdf = await validPdfBytes();
+    const fixture = await makeFixture(makeAdapter(async (context) => {
+      const path = join(context.workDir, 'report.docx');
+      await writeFile(path, docxPackage());
+      return { outputs: [{ path, mime: DOCX_MIME, suggestedName: 'report.docx', role: 'OUTPUT' }], warnings: [] };
+    }, 'pdf.to_docx', 'heavy'), {
+      operation: 'pdf.to_docx', fixtureBytes: pdf, originalName: 'sumber.pdf', mime: 'application/pdf'
+    });
+    fixture.dependencies.officePreviewAdapter = makeAdapter(async (context) => {
+      const path = join(context.workDir, 'preview.pdf');
+      await writeFile(path, await validPdfBytes());
+      return { outputs: [{ path, mime: 'application/pdf', suggestedName: 'preview.pdf', role: 'OUTPUT' }], warnings: [] };
+    });
+    fixture.dependencies.pdfExecutor = vi.fn<PdfExecutor>(async (_command, args = []) => ({
+      stdout: args[0] === '--show-npages' ? '1\n' : '', stderr: '',
+      exitCode: args[0] === '--check' && args[1]?.endsWith('preview.pdf') ? 2 : 0, signal: null
+    }));
+    try {
+      await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'pdf.to_docx' }, fixture.dependencies))
+        .rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+      expect(fixture.state.job.status).toBe(JobStatus.FAILED);
+      expect(fixture.state.outputs).toHaveLength(0);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+      expect(fixture.dependencies.heavySemaphore.availableSlots()).toBe(1);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
   it('fails an animated GIF safely and cleans the job workDir', async () => {
     const fixture = await makeFixture(createSharpImageConvertAdapter(), {
       operation: 'image.convert',
@@ -655,16 +813,20 @@ describe('processJob', () => {
     }
   });
 
-  it('copies input, persists output, and removes the work directory', async () => {
+  it('persists job duration with completion metrics and log', async () => {
     const fixture = await makeFixture();
+    const start = new Date('2026-12-22T00:00:00.000Z');
+    const finish = new Date(start.getTime() + 1234);
+    let clockCalls = 0;
+    const info = vi.spyOn(fixture.dependencies.logger, 'info');
+    fixture.dependencies.now = () => [start, start, start, finish][clockCalls++] ?? finish;
     try {
       await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'noop.copy' }, fixture.dependencies);
 
       expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
-      expect(fixture.state.outputs).toHaveLength(1);
-      expect(fixture.state.outputs[0]?.role).toBe(FileRole.OUTPUT);
-      expect(await fixture.storage.exists(String(fixture.state.outputs[0]?.storageKey))).toBe(true);
-      expect(await isPresent(fixture.workDir)).toBe(false);
+      expect(fixture.state.job.finishedAt).toEqual(finish);
+      expect(fixture.state.job.metrics).toMatchObject({ durationMs: 1234 });
+      expect(info).toHaveBeenCalledWith(expect.objectContaining({ operation: 'noop.copy', durationMs: 1234 }), 'Job completed');
     } finally {
       await fixture.cleanup();
     }
@@ -1139,6 +1301,45 @@ describe('processJob', () => {
       expect(executor.mock.calls.some(([, args]) => args?.includes('--rotate=+90:1'))).toBe(true);
       expect(await isPresent(fixture.workDir)).toBe(false);
     } finally { await fixture.cleanup(); }
+  });
+
+  it('processes searchable OCR PDFs through the heavy adapter, persists preview and warning, and cleans workDir', async () => {
+    const pdf = Buffer.from('%PDF-1.7\nfixture\n');
+    const slotsDuringOcr: number[] = [];
+    let semaphore: Semaphore | undefined;
+    const ocrExecutor = vi.fn(async (command: string, args: readonly string[] = [], _options?: SafeExecOptions): Promise<SafeExecResult> => {
+      if (command === 'pdfinfo') return { stdout: 'Pages: 1\nEncrypted: no\n', stderr: '', exitCode: 0, signal: null };
+      if (command === 'qpdf' && args[0] === '--show-npages') return { stdout: '1\n', stderr: '', exitCode: 0, signal: null };
+      if (command === 'ocrmypdf') {
+        if (semaphore !== undefined) slotsDuringOcr.push(semaphore.availableSlots());
+        await writeFile(args.at(-1) as string, pdf);
+      }
+      if (command === 'pdftotext') return { stdout: 'few words', stderr: '', exitCode: 0, signal: null };
+      return { stdout: '', stderr: '', exitCode: 0, signal: null };
+    });
+    const fixture = await makeFixture(createPdfOcrAdapter(ocrExecutor), {
+      operation: 'pdf.ocr', fixtureBytes: pdf, originalName: 'document.pdf', mime: 'application/pdf'
+    });
+    fixture.state.job.options = { language: 'ind+eng' };
+    fixture.dependencies.config.TIMEOUT_PDF_OCR_S = 17;
+    fixture.dependencies.pdfExecutor = ocrExecutor;
+    semaphore = fixture.dependencies.heavySemaphore;
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'pdf.ocr' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.outputs).toEqual(expect.arrayContaining([
+        expect.objectContaining({ role: FileRole.OUTPUT, mime: 'application/pdf', originalName: 'document-searchable.pdf', pageCount: 1 }),
+        expect.objectContaining({ role: FileRole.PREVIEW, mime: 'image/png' })
+      ]));
+      expect(await Promise.all(fixture.state.outputs.map((output) => fixture.storage.exists(String(output.storageKey))))).toEqual([true, true]);
+      expect(fixture.state.job.warnings).toEqual([expect.objectContaining({ code: 'LOW_OCR_TEXT' })]);
+      expect(ocrExecutor.mock.calls.find(([command]) => command === 'ocrmypdf')?.[2]).toMatchObject({ timeoutMs: 17_000 });
+      expect(slotsDuringOcr).toEqual([0]);
+      expect(fixture.dependencies.heavySemaphore.availableSlots()).toBe(1);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
   });
 
   it('renders PDF pages to ordered ZIP and persists each image preview', async () => {

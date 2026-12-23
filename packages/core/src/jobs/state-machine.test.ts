@@ -193,6 +193,17 @@ describe('job create contract', () => {
     })).toThrow();
   });
 
+  it('accepts searchable PDF OCR languages on the heavy queue', () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const defaults = jobCreateInputSchema.parse({ operation: 'pdf.ocr', inputFileIds: [id], options: {} });
+    expect(defaults.options).toEqual({ language: 'ind+eng' });
+    expect(resourceClassForOperation(defaults.operation)).toBe('heavy');
+    expect(jobCreateInputSchema.parse({ operation: 'pdf.ocr', inputFileIds: [id], options: { language: 'ind' } }).options).toEqual({ language: 'ind' });
+    expect(jobCreateInputSchema.parse({ operation: 'pdf.ocr', inputFileIds: [id], options: { language: 'eng' } }).options).toEqual({ language: 'eng' });
+    expect(() => jobCreateInputSchema.parse({ operation: 'pdf.ocr', inputFileIds: [id], options: { language: 'deu' } })).toThrow();
+    expect(() => jobCreateInputSchema.parse({ operation: 'pdf.ocr', inputFileIds: [id, id], options: {} })).toThrow();
+  });
+
   it('accepts compress.target_size defaults and validates a positive target', () => {
     const input = jobCreateInputSchema.parse({
       operation: 'compress.target_size',

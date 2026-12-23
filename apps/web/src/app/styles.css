@@ -200,6 +200,18 @@ h3 { margin-bottom: 0.35rem; }
 .job-preview-grid-item a { display: block; overflow: hidden; border-radius: 0.4rem; background: var(--surface); }
 .job-preview-grid-item img { display: block; width: 100%; height: 14rem; object-fit: contain; }
 .job-preview-grid-item > span { color: var(--text-muted); font-size: 0.8rem; font-weight: 700; text-align: center; }
+.office-comparison-panel { display: grid; gap: 1rem; margin-top: 1.5rem; border: 1px solid var(--border); border-radius: 1rem; background: var(--surface); padding: clamp(1rem, 3vw, 1.4rem); }
+.office-comparison-panel .section-heading { margin-bottom: 0; }
+.office-comparison-panel .section-heading p:not(.eyebrow) { margin-bottom: 0; color: var(--text-muted); font-size: 0.9rem; }
+.office-comparison-warning { margin: 0; color: var(--warning); font-size: 0.86rem; font-weight: 650; }
+.office-comparison-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.65rem; margin: 0; }
+.office-comparison-metrics > div { border: 1px solid var(--border); border-radius: 0.7rem; background: var(--surface-muted); padding: 0.75rem; }
+.office-comparison-metrics dt { color: var(--text-muted); font-size: 0.75rem; }
+.office-comparison-metrics dd { margin: 0.25rem 0 0; font-size: 1.2rem; font-weight: 750; }
+.office-comparison-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.office-comparison-grid > article { min-width: 0; }
+.office-comparison-grid > article > h3 { margin-bottom: 0.55rem; font-size: 0.95rem; }
+.office-comparison-grid .pdf-viewer { min-height: 20rem; box-shadow: none; }
 .button-primary { min-height: 2.9rem; width: 100%; margin-top: 1rem; border: 1px solid var(--accent); border-radius: 0.65rem; background: var(--accent); color: var(--surface); padding: 0.6rem 0.85rem; font-weight: 750; cursor: pointer; }
 .button-primary:hover:not(:disabled) { background: var(--accent-strong); }
 .button-primary:disabled { cursor: not-allowed; opacity: 0.55; }
@@ -338,6 +350,8 @@ h3 { margin-bottom: 0.35rem; }
   .job-status { align-self: flex-start; }
   .job-status-panel .button-secondary { width: 100%; }
   .job-summary-grid, .job-content-grid { grid-template-columns: 1fr 1fr; }
+  .office-comparison-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .office-comparison-grid { grid-template-columns: 1fr; }
   .pdf-viewer-heading { align-items: stretch; flex-direction: column; }
   .pdf-viewer-controls { justify-content: flex-start; }
   .pdf-viewer-layout { grid-template-columns: 1fr; }

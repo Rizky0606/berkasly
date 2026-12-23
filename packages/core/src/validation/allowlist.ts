@@ -15,6 +15,9 @@ export type OperationId =
   | 'pdf.extract_pages'
   | 'pdf.reorder'
   | 'pdf.to_images'
+  | 'pdf.ocr'
+  | 'pdf.to_docx'
+  | 'pdf.to_xlsx'
   | 'compress.target_size'
   | 'archive.zip_create'
   | 'archive.zip_extract';
@@ -53,6 +56,9 @@ export const OPERATION_ALLOWLIST: Readonly<Record<OperationId, readonly FileType
   'pdf.extract_pages': PDF_TYPES,
   'pdf.reorder': PDF_TYPES,
   'pdf.to_images': PDF_TYPES,
+  'pdf.ocr': PDF_TYPES,
+  'pdf.to_docx': PDF_TYPES,
+  'pdf.to_xlsx': PDF_TYPES,
   'compress.target_size': ['jpeg', 'png', 'webp', 'pdf'],
   'archive.zip_create': ALL_FILE_TYPES,
   'archive.zip_extract': ['zip']

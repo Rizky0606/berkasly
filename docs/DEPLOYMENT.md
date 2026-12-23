@@ -92,7 +92,7 @@ node -e "import('argon2').then(a=>a.hash(process.argv[1],{type:a.argon2id}).then
 | gotenberg (LibreOffice) | 2,5 GB | 500–900 MB | Lonjakan saat konversi |
 | **Subtotal limit** | ≈ 7,2 GB | ≈ 2,5–4 GB | Sisa ≈ 4,8 GB untuk OS cache, cadangan, dan M5 |
 
-Tambahan bila diaktifkan (putuskan di ADR): ClamAV daemon ≈ 1–1,5 GB atau lebih; OCR (M5) ≈ 1–2 GB saat berjalan; Docling/ML > 2 GB (uji dulu).
+Tambahan bila diaktifkan (putuskan di ADR): ClamAV daemon ≈ 1–1,5 GB atau lebih; OCR (M5) ≈ 1–2 GB saat berjalan; Docling/ML > 2 GB (uji dulu). Kandidat PDF→DOCX/XLSX M5-03 diukur hanya pada image Python 3.11 Bookworm terpisah: masing-masing ukuran image 776,739,152 byte dan 454,472,350 byte; jangan jumlahkan/anggap sebagai ukuran tambahan worker final atau bukti kompatibilitas ARM64. Benchmark satu PDF sintetis tidak mengukur kapasitas host produksi. Batas operasi yang direncanakan adalah heavy semaphore, maksimal `min(MAX_PDF_PAGES, 50)` halaman, output 100 MiB, watchdog 10 menit; ini guardrail, bukan jaminan bahwa semua input dalam batas akan selesai. Lihat `docs/bench/2026-12-23-pdf-office.md` dan ADR-0059.
 
 Aturan: jumlah `mem_limit` tidak boleh melebihi ±75% RAM host; sisakan ruang untuk page cache dan lonjakan.
 
@@ -173,7 +173,11 @@ Update image engine (Gotenberg, Ghostscript, base image): bangun ulang, jalankan
 
 **Rollback:** `git checkout <tag-sebelumnya>`, build, `up -d`. Bila migrasi tidak kompatibel mundur, pulihkan DB dari backup terakhir (rencanakan migrasi destruktif dua tahap).
 
-**Rollout M4 production (2026-12-22):** source dibangun terpisah menjadi image ARM64 dan hanya service `web`/`worker` yang direkreasi; service production lain tidak berubah. Backup pra-rollout sudah lolos `gzip -t` dan `pg_restore --list`; image sebelumnya tetap tersedia sebagai `berkasly-web:m4-predeploy-20261222` dan `berkasly-worker:m4-predeploy-20261222`. Migration additive `0003_user_settings_totp` diterapkan sebelum rollout; semua service healthy dan `/api/health` membalas 200. Route TOTP memerlukan autentikasi; halaman login memiliki field kode TOTP. Fitur tetap opt-in dan belum diaktifkan pada akun owner. CI run #15 (`9901712`) lulus pada job `quality`, tetapi job `e2e` gagal menunggu `/api/health` dan tidak menjalankan Playwright; log container CI tidak tersedia lewat endpoint publik, sehingga penyebab kegagalan belum diketahui. CI hijau untuk commit target rilis masih diperlukan.
+**Verifikasi GitHub Release (M4-09):** objek Release berbeda dari git tag. Dengan GitHub CLI yang sudah terautentikasi dan berwenang, periksa `gh release view v1.0.0 --repo Rizky0606/berkasly`; hasil harus menunjukkan tag `v1.0.0` dan halaman Release yang dapat dibuka. Tanpa CLI, periksa `https://github.com/Rizky0606/berkasly/releases` dan pastikan entri `v1.0.0` tampil. Kehadiran tag di halaman Tags saja bukan bukti Release.
+
+**Rollout M4 production (2026-12-22):** source dibangun terpisah menjadi image ARM64 dan hanya service `web`/`worker` yang direkreasi; service production lain tidak berubah. Backup pra-rollout sudah lolos `gzip -t` dan `pg_restore --list`; image sebelumnya tetap tersedia sebagai `berkasly-web:m4-predeploy-20261222` dan `berkasly-worker:m4-predeploy-20261222`. Migration additive `0003_user_settings_totp` diterapkan sebelum rollout; semua service healthy dan `/api/health` membalas 200. Route TOTP memerlukan autentikasi; halaman login memiliki field kode TOTP. Fitur tetap opt-in dan belum diaktifkan pada akun owner. GitHub Actions run #24 pada commit/tag `4fbdee4` meluluskan job `quality` dan `e2e`.
+
+**Rollout durasi M4-04 (2026-12-22 14:28 UTC):** worker ARM64 dibangun ulang dari source yang menyimpan `metrics.durationMs`, lalu hanya service `worker` direkreasi; tidak ada migration atau perubahan volume/data. Image aktif `sha256:e96becfe70a3d65411402b8c8b128fb2d7941c949dc105d3ee9487a13eaf3a56` healthy; image sebelum perubahan dipertahankan sebagai `berkasly-worker:m4-before-duration-20261222`. Query setelah rollout belum menemukan job sukses baru dan tidak ada file input tersimpan di production saat pemeriksaan, jadi M4-04 masih menunggu satu job nyata pasca-rollout. Jangan membuat record atau input sintetis hanya untuk menutup gate.
 
 ## 8. Operasi harian
 
@@ -189,10 +193,10 @@ docker compose -f docker-compose.yml exec redis redis-cli llen bull:heavy:wait
 Worker mencatat tiga jenis baris JSON (pino) yang relevan untuk operasi:
 
 - **`Metrics snapshot`** — tiap `METRICS_INTERVAL_MINUTES` (default 5). Field: `queuedepth.heavy/light` (`waiting`/`active`/`failed`), `failedLast24h` (job `FAILED` 24 jam terakhir), `failedStreak` (kegagalan beruntun terakhir), `diskFreeMb`, `diskUsedPct`, `rssMb` (RSS proses worker), `cgroupPeakRssMb` (puncak cgroup, bila tersedia).
-- **`Job completed`** — tiap job sukses: `jobId`, `operation`, `durationMs`, `filesTotal`, `filesCompleted`. Durasi per operasi dapat diagregasi dengan `jq 'select(.msg=="Job completed") | {op: .operation, d: .durationMs}'` lalu dihitung rata-rata/p95-nya.
+- **`Job completed`** — tiap job sukses: `jobId`, `operation`, `durationMs`, `filesTotal`, `filesCompleted`. `durationMs` juga disimpan di `Job.metrics` bersama status `COMPLETED`, sehingga durasi dapat diverifikasi setelah log worker ter-rotate. Durasi per operasi dapat diagregasi dengan `jq 'select(.msg=="Job completed") | {op: .operation, d: .durationMs}'` lalu dihitung rata-rata/p95-nya.
 - **`Job processing failed`** — job gagal, sertai `errorCode`.
 
-**Status runtime VPS** (2026-12-22): worker M4 production mencatat `Metrics snapshot` (heavy/light queue counts, failed 24h/streak, disk, RSS, cgroup peak); sampel verifikasi menunjukkan disk host 81% dan disk worker 80% pada threshold 80%. Relay Telegram production sehat dan hanya dipublish pada `127.0.0.1:12781`; Telegram Bot API mengembalikan `ok: true` untuk test relay, worker bearer route, dan host disk-script, dan owner mengonfirmasi pesan-pesan itu terlihat di chat Telegram. Worker tetap tidak memiliki internet egress umum; backup image `berkasly-worker:m4-pre-alerts-20261222` tersedia. `berkasly-disk-alert.timer` aktif tiap 10 menit dan systemd service memakai script baru. Pemeriksaan pada 2026-12-22 tidak menemukan job `COMPLETED` di query database satu jam terakhir maupun baris `Job completed` di log worker 24 jam terakhir; belum ada `durationMs` production yang dapat diverifikasi secara runtime. Snapshot membuktikan metrik berjalan, bukan job selesai.
+**Status runtime VPS** (2026-12-22): worker M4 production mencatat `Metrics snapshot` (heavy/light queue counts, failed 24h/streak, disk, RSS, cgroup peak); sampel awal menunjukkan disk host 81% dan disk worker 80% pada threshold 80%. Setelah alert disk, hanya BuildKit cache lama dibersihkan dengan `docker builder prune --force --filter until=24h`: cache yang direklamasi 37.17 GB dan disk host turun dari 81% (139 GB used) ke 61% (105 GB used). Images (46 total), volumes (18 total), dan data aplikasi tidak dihapus; seluruh service Berkasly terverifikasi healthy. Relay Telegram production sehat dan hanya dipublish pada `127.0.0.1:12781`; Telegram Bot API mengembalikan `ok: true` untuk test relay, worker bearer route, dan host disk-script, dan owner mengonfirmasi pesan-pesan itu terlihat di chat Telegram. Worker tetap tidak memiliki internet egress umum; backup image `berkasly-worker:m4-pre-alerts-20261222` tersedia. `berkasly-disk-alert.timer` aktif tiap 10 menit dan systemd service memakai script baru. Query production menemukan job `pdf.compress` dengan `durationMs=611`, selesai 2026-12-21 00:19 UTC sebelum rollout 2026-12-22; baris `Job completed` pasca-rollout belum diverifikasi. Snapshot membuktikan metrik berjalan, bukan bukti durasi job pasca-rollout.
 
 Contoh filter:
 
@@ -200,6 +204,14 @@ Contoh filter:
 docker compose -f docker-compose.yml logs --tail=5000 worker 2>/dev/null | jq -c 'select(.msg=="Metrics snapshot") | {q: .queuedepth, fail24h: .failedLast24h, disk: .diskUsedPct, rss: .rssMb, peak: .cgroupPeakRssMb}'
 docker compose -f docker-compose.yml logs --tail=5000 worker 2>/dev/null | jq -c 'select(.msg=="Job completed") | {op: .operation, ms: .durationMs}'
 ```
+
+Verifikasi durasi pasca-rollout setelah satu job production yang nyata sukses; jangan membuat atau backfill record sintetis:
+
+```bash
+docker compose -f docker-compose.yml exec -T postgres psql -U berkasly -d berkasly -c "SELECT id, operation, status, \"finishedAt\", metrics->>'durationMs' AS duration_ms FROM \"Job\" WHERE status = 'COMPLETED' AND metrics ? 'durationMs' ORDER BY \"finishedAt\" DESC LIMIT 10;"
+```
+
+Kriteria penerimaan: job memiliki status `COMPLETED`, `finishedAt` sesudah rollout yang memuat perubahan metrik, dan `duration_ms` numerik. Cocokkan `id` dengan baris log `Job completed` bila log masih tersedia. Job pra-rollout tidak memenuhi gate; nilai lama tidak di-backfill.
 
 ### 8.2 Alert disk dan job gagal beruntun (M4-04)
 

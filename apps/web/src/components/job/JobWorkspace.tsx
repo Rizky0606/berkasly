@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { FileDto } from '../../lib/files/service.js';
 import type { JobDto } from '../../lib/jobs/service.js';
 import { messages } from '../../messages/id';
+import OfficeComparison from './OfficeComparison';
 import BeforeAfterSlider from './BeforeAfterSlider';
 import ImageViewer from './ImageViewer';
 import PdfViewer from './PdfViewer';
@@ -268,6 +269,14 @@ export default function JobWorkspace({ jobId }: Readonly<{ jobId: string }>) {
   const imageArchivePreviews = job.operation === 'pdf.to_images'
     ? [...job.previews].filter((file) => file.mime.startsWith('image/')).sort((left, right) => left.name.localeCompare(right.name, 'en', { numeric: true }))
     : [];
+  const officeOutput = job.outputs.find((file) => (job.operation === 'pdf.to_docx' && file.mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document')
+    || (job.operation === 'pdf.to_xlsx' && file.mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
+  const officePreview = officeOutput === undefined ? undefined : job.previews.find((file) => file.mime === 'application/pdf' && file.sourceFileId === officeOutput.id);
+  const officeInput = job.inputs.find((file) => file.mime === 'application/pdf');
+  const fidelityWarning = job.warnings.find((warning) => warning.code === 'FIDELITY_MAY_DIFFER');
+  const hasOfficeComparison = job.status === 'COMPLETED' && officeOutput !== undefined && officePreview !== undefined && officeInput !== undefined;
+  const otherWarnings = job.warnings.filter((warning) => !(hasOfficeComparison && warning.code === 'FIDELITY_MAY_DIFFER'));
+  const officeComparisonMetrics = job.metrics ?? {};
 
   return (
     <div className="job-workspace">
@@ -282,7 +291,7 @@ export default function JobWorkspace({ jobId }: Readonly<{ jobId: string }>) {
       </section>
 
       {error !== null && <p className="job-inline-error" role="alert">{error} <button type="button" className="job-inline-retry" onClick={() => { setState('loading'); setError(null); setReloadKey((key) => key + 1); }}>{jobMessages.reload}</button></p>}
-      {job.warnings.length > 0 && <section className="job-warning-panel" aria-labelledby="job-warning-title"><h2 id="job-warning-title">{jobMessages.warningTitle}</h2><ul>{job.warnings.map((warning) => <li key={`${warning.code}-${warning.message}`}><strong>{warning.message}</strong></li>)}</ul></section>}
+      {otherWarnings.length > 0 && <section className="job-warning-panel" aria-labelledby="job-warning-title"><h2 id="job-warning-title">{jobMessages.warningTitle}</h2><ul>{otherWarnings.map((warning) => <li key={`${warning.code}-${warning.message}`}><strong>{warning.message}</strong></li>)}</ul></section>}
 
       <section className="job-summary-grid" aria-label={jobMessages.summaryTitle}>
         <article className="job-summary-card"><span>{jobMessages.sizeSummary}</span><strong>{totals.outputBytes === 0 ? `${formatBytes(totals.inputBytes)} → ${jobMessages.notAvailable}` : `${formatBytes(totals.inputBytes)} → ${formatBytes(totals.outputBytes)}`}</strong></article>
@@ -301,6 +310,20 @@ export default function JobWorkspace({ jobId }: Readonly<{ jobId: string }>) {
           fileUrl={`/api/files/${encodeURIComponent(pdfOutput.id)}/preview`}
           fileName={pdfOutput.name}
           pageCount={pdfOutput.pageCount}
+        />
+      )}
+
+      {hasOfficeComparison && officeOutput !== undefined && officePreview !== undefined && officeInput !== undefined && (job.operation === 'pdf.to_docx' || job.operation === 'pdf.to_xlsx') && (
+        <OfficeComparison
+          input={officeInput}
+          output={officeOutput}
+          preview={officePreview}
+          operation={job.operation}
+          sourcePageCount={typeof officeComparisonMetrics.sourcePageCount === 'number' ? officeComparisonMetrics.sourcePageCount : undefined}
+          resultPageCount={typeof officeComparisonMetrics.resultPageCount === 'number' ? officeComparisonMetrics.resultPageCount : officePreview.pageCount}
+          sourceRuledTableCount={typeof officeComparisonMetrics.sourceRuledTableCount === 'number' ? officeComparisonMetrics.sourceRuledTableCount : undefined}
+          resultItemCount={typeof officeComparisonMetrics.docxTableCount === 'number' ? officeComparisonMetrics.docxTableCount : typeof officeComparisonMetrics.xlsxSheetCount === 'number' ? officeComparisonMetrics.xlsxSheetCount : undefined}
+          fidelityWarning={fidelityWarning?.message ?? jobMessages.officeComparison.fidelityWarning}
         />
       )}
 

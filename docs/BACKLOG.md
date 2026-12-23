@@ -300,24 +300,24 @@ Cara membaca:
 - [x] Firewall Oracle Security List + `ufw` hanya membuka yang perlu. UFW VPS default deny dengan SSH `100.94.142.106/32` serta 80/443 hanya pada `tailscale0`. Ingress Security List VCN diverifikasi di OCI Console (2026-12-21): TCP 80/443 dari `0.0.0.0/0` dihapus; sisa rule TCP 22, ICMP, dan dua port service non-Berkasly (20128, 9119). Health Tailscale tetap OK setelah perubahan.
 
 ### M4-02 Audit keamanan (M)
-- [ ] Semua butir `SECURITY.md` §6 lulus dan terbukti. Network, test aplikasi, backup/restore, alert disk/Telegram, snapshot metrik worker, dan source deployment tanpa `.env` yang dipindai Gitleaks memiliki bukti; durasi job production belum terbukti. GitHub Actions run #15 (`9901712`) job `quality` lulus, tetapi `e2e` gagal menunggu web health dan CI pada commit target rilis belum terverifikasi.
-- [x] `gitleaks` dan `pnpm audit` dikonfigurasi di CI. Workflow memuat kedua langkah; GitHub Actions run #15 (`9901712`, 2026-12-21) job `quality` lulus, termasuk secret scan dan dependency audit. Job `e2e` pada run itu gagal di langkah `Wait for web health`; lihat catatan terbuka M4-05. Source deployment terisolasi tanpa `.env` juga lulus Gitleaks dan `pnpm audit --audit-level high` tidak menemukan high/critical.
-- [x] Test keamanan `TESTING.md` §4 dikonfigurasi otomatis di CI. Workflow menjalankan `pnpm test:security`; GitHub Actions CI run #15 (`9901712`, 2026-12-21) job `quality` menjalankan dan meluluskan security tests.
+- [x] Semua butir `SECURITY.md` §6 lulus dan terbukti. GitHub Actions run #24 pada `4fbdee4` meluluskan `quality` (termasuk Gitleaks, audit dependency, lint, typecheck, build, test, dan security tests) serta `e2e`; bukti runtime network, backup/restore, dan alert tetap berlaku. Verifikasi `durationMs` pasca-rollout adalah gate M4-04 terpisah.
+- [x] `gitleaks` dan `pnpm audit` dikonfigurasi di CI. Run #24 pada commit `4fbdee4` meluluskan job `quality` dan `e2e`; langkah quality mencakup secret scan dan dependency audit. Tag `v1.0.0` menunjuk commit `4fbdee4`. Source deployment terisolasi tanpa `.env` juga lulus Gitleaks; `pnpm audit --audit-level high` sebelumnya tidak menemukan high/critical.
+- [x] Test keamanan `TESTING.md` §4 dikonfigurasi otomatis di CI. Workflow menjalankan `pnpm test:security`; run #24 pada `4fbdee4` meluluskan job `quality`, termasuk security tests.
 
 ### M4-03 Backup & restore DB (S)
-- [x] `backup-db.sh` terjadwal (systemd timer), retensi 7 hari. `berkasly-backup.timer` aktif sejak 2026-12-21; backup via service 2026-12-21 dan backup pra-rollout 2026-12-21T23:49Z masing-masing lolos `gzip -t` dan `pg_restore --list`.
+- [x] `backup-db.sh` terjadwal (systemd timer), retensi 7 hari. `berkasly-backup.timer` aktif; arsip terbaru `berkasly-20261222T030004Z.dump.gz` lulus `gzip -t` dan `pg_restore --list` pada 2026-12-22.
 - [x] `restore-db.sh` diuji penuh di lingkungan bersih; langkah dicatat di `DEPLOYMENT.md`. Pada 2026-12-21, arsip pra-M4 dipulihkan lewat skrip ke PostgreSQL ephemeral di Compose terisolasi; dua migrasi awal dibaseline (sebelum `0003_user_settings_totp`), `migrate deploy` melaporkan tidak ada migrasi tertunda, dan data hasil restore terhitung 1 user, 4 file, 1 job. Project dan volume test dibersihkan.
 - [x] Salinan terenkripsi di luar VPS (opsional, putuskan). (ADR-0049: opsional, default off; panduan `rclone` di DEPLOYMENT §6)
 
 ### M4-04 Observabilitas (M)
-- [ ] Log metrik: panjang antrean, durasi job per operasi, jumlah gagal, peak RAM, ruang disk. Snapshot production terverifikasi setelah rollout (2026-12-22): antrean heavy/light, gagal 24 jam/streak, ruang disk, dan RSS/cgroup peak. Pemeriksaan 2026-12-22 tidak menemukan job production berstatus completed di query DB satu jam terakhir maupun baris `Job completed` di log 24 jam; runtime `durationMs` belum terverifikasi. Perilaku per-job tercakup source dan unit test.
-- [x] Alert disk (`disk-alert.sh`) dan job gagal beruntun ke kanal pilihan (email/Telegram/Uptime Kuma). Relay produksi healthy pada 2026-12-22, terikat ke loopback host; relay langsung, worker bearer route, dan host disk-alert script masing-masing mengirim test yang dijawab `ok: true` oleh Telegram Bot API ke chat terkonfigurasi. Owner mengonfirmasi pesan relay, alert disk worker/host, dan worker route terlihat di chat Telegram. Worker tetap tanpa egress umum; disk 81% pada threshold 80%.
+- [ ] Log metrik: panjang antrean, durasi job per operasi, jumlah gagal, peak RAM, ruang disk. Snapshot production pasca-rollout mencatat antrean heavy/light, gagal 24 jam/streak, disk, RSS, dan cgroup peak. Worker dengan persistensi `metrics.durationMs` dideploy 2026-12-22 14:28 UTC (image ARM64 `sha256:e96becfe70a3d65411402b8c8b128fb2d7941c949dc105d3ee9487a13eaf3a56`, healthy). Query sesudah rollout belum menemukan job sukses baru; tidak ada file input production saat pemeriksaan. Gate kini hanya menunggu job production nyata yang selesai setelah rollout dan mempunyai `finishedAt` serta `durationMs`; jangan buat data sintetis. Prosedur verifikasi ada di `DEPLOYMENT.md` §8.1.
+- [x] Alert disk (`disk-alert.sh`) dan job gagal beruntun ke kanal pilihan (email/Telegram/Uptime Kuma). Relay produksi healthy pada 2026-12-22, terikat ke loopback host; relay langsung, worker bearer route, dan host disk-alert script masing-masing mengirim test yang dijawab `ok: true` oleh Telegram Bot API ke chat terkonfigurasi. Owner mengonfirmasi pesan relay, alert disk worker/host, dan worker route terlihat di chat Telegram. Worker tetap tanpa egress umum. Saat disk host mencapai 81% (threshold 80%), hanya BuildKit cache lama dipangkas (`docker builder prune --force --filter until=24h`): 37.17 GB direklamasi; disk turun ke 61%, images dan volumes tetap, service Berkasly healthy.
 - [x] Panduan membaca log di `DEPLOYMENT.md`. (§8.1 log metrik + contoh `jq`, §8.2 alert)
 
 ### M4-05 E2E Playwright (M)
 - [x] Alur: login → upload → DOCX→PDF → preview → download → pin → hapus. Playwright Chromium lulus pada stack Compose terisolasi `berkasly-m4-e2e` (2026-12-22).
 - [x] Alur gambar (kompres + slider) dan PDF (merge). Kedua Playwright Chromium lulus pada stack Compose terisolasi yang sama (2026-12-22).
-- [ ] Berjalan di CI terhadap stack Compose profile `test`. GitHub Actions run #15 (`9901712`) berhasil start Compose dan migrate/seed DB, lalu gagal di `Wait for web health`; langkah Playwright tidak dijalankan. Log container pada run publik tidak tersedia untuk mendiagnosis akar kegagalan. E2E lokal pada stack Compose terisolasi lulus 2026-12-22; perlu run CI hijau pada commit target rilis.
+- [x] Berjalan di CI terhadap stack Compose profile `test`. GitHub Actions run #24 pada commit target/tag `4fbdee4` sukses: job `quality` dan `e2e` hijau; Playwright melaporkan 4 test utama dan 1 test accessibility lulus.
 
 ### M4-06 SSE progress (S, opsional)
 - [x] `GET /api/jobs/:id/events` (SSE) menggantikan polling; fallback polling bila gagal. (`JobWorkspace` memakai `EventSource` dulu; route test meliputi stream/terminal/auth; runtime belum diverifikasi)
@@ -335,7 +335,7 @@ Cara membaca:
 ### M4-09 Runbook & dokumen rilis (S)
 - [x] `DEPLOYMENT.md` memuat prosedur update, rollback, dan runbook insiden umum (disk penuh, job macet, Gotenberg crash). (§7 Pembaruan + rollback, §8 operasi harian + log metrik/alert, §9 runbook insiden — ditulis sejak M3/M4-04, diverifikasi ulang M4-09)
 - [x] Changelog v1.0 dan dokumen perilaku sinkron. Catatan koreksi implementasi M4 tercantum di `[Unreleased]`; kontrak sesi, retensi, dan recovery TOTP diperbarui di `API.md`, `DATABASE.md`, serta ADR-0053. Catatan historis v1.0 tetap menggambarkan rilis awal.
-- [x] Tag rilis `v1.0.0` ada dan rilis GitHub dibuat dari tag. Tag menunjuk commit konten sebelum merge PR #5; merge memakai commit `48f46f4`. Kesamaan tree belum diverifikasi.
+- [ ] Tag rilis `v1.0.0` ada dan objek GitHub Release dibuat dari tag. Tag dan `main` sama-sama menunjuk `4fbdee4`; halaman `/releases` masih kosong per 2026-12-22 dan `/releases/new` mengalihkan ke login. Verifikasi setelah penerbitan dengan `gh release view v1.0.0 --repo Rizky0606/berkasly` atau pastikan `v1.0.0` tampil di halaman Releases; keberadaan tag di halaman Tags saja tidak cukup. Gerbang tetap terbuka sampai release object terverifikasi.
 
 ### M4-10 Audit aksesibilitas (S)
 - [x] `axe` tanpa isu WCAG A/AA, termasuk kontras, pada halaman login, beranda, settings, history, dan tool; navigasi keyboard diuji pada beranda desktop/mobile. Playwright Chromium terisolasi lulus 2026-12-22 (`a11y.spec.ts`).
@@ -346,18 +346,18 @@ Cara membaca:
 ## M5 — Lanjutan (setiap item diawali ADR + benchmark ARM64)
 
 ### M5-01 Evaluasi Rust (S)
-- [ ] Benchmark Sharp vs kandidat Rust pada batch gambar nyata (waktu, RAM, dukungan codec).
-- [ ] Keputusan tertulis di `DECISIONS.md`; hanya lanjut bila keuntungan terukur signifikan.
+- [x] Benchmark Sharp vs kandidat Rust pada 10 foto nyata di VPS ARM64 (waktu, peak RSS, uji decode JPEG/PNG/WebP dan encode/round-trip); hasil dan provenance di `docs/bench/2026-12-22-rust-image.md`.
+- [x] Keputusan tertulis di ADR-0057: pertahankan Sharp; benchmark tidak menunjukkan keuntungan Rust yang cukup untuk migrasi.
 
 ### M5-02 OCR → searchable PDF (L)
-- [ ] ADR: OCRmyPDF/Tesseract (bahasa `ind`, `eng`) berjalan di ARM64; RAM terukur.
-- [ ] Antrean heavy memakai semaphore yang sama; batas halaman OCR.
-- [ ] Hasil PDF dapat dicari teksnya (uji ekstraksi teks); peringatan kualitas pada scan buruk.
+- [x] ADR-0058; image worker kandidat ARM64 memakai OCRmyPDF/Tesseract lokal, bahasa `ind` dan `eng` tersedia; adapter diuji pada input bilingual 3 halaman. Cgroup `memory.peak` 175,388 KiB (171,3 MiB) pada kandidat lengkap; detail/limit di `bench/2026-12-22-ocr.md`.
+- [x] Operasi `pdf.ocr` memakai antrean `heavy`/semaphore worker bersama; test memastikan slot terpakai saat OCR berjalan dan kembali setelahnya. Batas efektif `min(MAX_PDF_PAGES, 50)` dibuktikan test.
+- [x] PDF hasil smoke ARM64 lulus ekstraksi English + Indonesian dan pemeriksaan tiga halaman. `LOW_OCR_TEXT` memberi peringatan yang aman bila teks hasil ekstraksi sedikit; test OCR sparse-text memverifikasi warning, bukan diagnosis kualitas/akurasi scan.
 
 ### M5-03 PDF → DOCX/XLSX (L)
-- [ ] ADR engine; peringatan `FIDELITY_MAY_DIFFER` selalu tampil.
-- [ ] Preview hasil dan perbandingan dengan sumber (jumlah halaman/tabel).
-- [ ] Batas penggunaan resource terdokumentasi.
+- [x] ADR engine; warning `FIDELITY_MAY_DIFFER` tersimpan dan ditampilkan. Kandidat, Python runtime, kontrak serta kewajiban warning dicatat di ADR-0059; persistensi dan tampilan diverifikasi lewat test worker/UI.
+- [x] Preview hasil dan perbandingan sumber/hasil (jumlah halaman dan tabel/sheet). Pipeline preview dan metrik diverifikasi lewat test worker; tampilan kedua viewer, jumlah, dan warning diperiksa pada layar job.
+- [x] Batas penggunaan resource diterapkan dan didokumentasikan. Batas halaman efektif `min(MAX_PDF_PAGES, 50)`, output 100 MiB, watchdog 10 menit, kelas `heavy`/semaphore diuji dan dicatat di `PROCESSING_ENGINES.md`.
 
 ### M5-04 PDF protect/unlock (M)
 - [ ] Protect: password pengguna (+ izin dasar) via QPDF; Unlock: hanya bila pengguna memberikan password yang benar.

@@ -499,6 +499,57 @@ const PDF_REORDER_TOOL: ToolDefinition = {
   options: EMPTY_OPTIONS
 };
 
+const PDF_OCR_TOOL: ToolDefinition = {
+  slug: 'ocr-pdf',
+  category: 'pdf',
+  title: 'Jadikan PDF dapat dicari',
+  description: 'Tambahkan lapisan teks OCR ke PDF hasil pindai dalam bahasa Indonesia, Inggris, atau keduanya.',
+  operation: 'pdf.ocr',
+  accepts: ['application/pdf'],
+  extensions: ['.pdf'],
+  maxFiles: 1,
+  maxUploadMb: 100,
+  options: {
+    type: 'object',
+    properties: {
+      language: {
+        type: 'string',
+        title: 'Bahasa OCR',
+        description: 'Pilih bahasa teks pada dokumen. PDF hingga 50 halaman per job.',
+        enum: ['ind+eng', 'ind', 'eng'],
+        default: 'ind+eng'
+      }
+    },
+    additionalProperties: false
+  }
+};
+
+const PDF_TO_DOCX_TOOL: ToolDefinition = {
+  slug: 'pdf-to-docx',
+  category: 'pdf',
+  title: 'PDF ke Word',
+  description: 'Konversi PDF menjadi DOCX. Tata letak dan isi mungkin berbeda dari sumber.',
+  operation: 'pdf.to_docx',
+  accepts: ['application/pdf'],
+  extensions: ['.pdf'],
+  maxFiles: 1,
+  maxUploadMb: 100,
+  options: EMPTY_OPTIONS
+};
+
+const PDF_TO_XLSX_TOOL: ToolDefinition = {
+  slug: 'pdf-to-xlsx',
+  category: 'pdf',
+  title: 'PDF ke Excel',
+  description: 'Ekstrak tabel bergaris dari PDF ke XLSX. Hasil ekstraksi mungkin berbeda dari sumber.',
+  operation: 'pdf.to_xlsx',
+  accepts: ['application/pdf'],
+  extensions: ['.pdf'],
+  maxFiles: 1,
+  maxUploadMb: 100,
+  options: EMPTY_OPTIONS
+};
+
 const PDF_TO_IMAGES_TOOL: ToolDefinition = {
   slug: 'pdf-to-images',
   category: 'pdf',
@@ -569,6 +620,9 @@ export const TOOL_CATALOG: readonly ToolDefinition[] = [
   PDF_ROTATE_TOOL,
   PDF_REORDER_TOOL,
   PDF_TO_IMAGES_TOOL,
+  PDF_OCR_TOOL,
+  PDF_TO_DOCX_TOOL,
+  PDF_TO_XLSX_TOOL,
   ARCHIVE_ZIP_CREATE_TOOL,
   ARCHIVE_ZIP_EXTRACT_TOOL
 ];

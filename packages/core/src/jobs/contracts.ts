@@ -12,6 +12,9 @@ import { pdfExtractPagesOptionsSchema } from '../contracts/operations/pdf-extrac
 import { pdfRotateOptionsSchema } from '../contracts/operations/pdf-rotate.js';
 import { pdfReorderOptionsSchema } from '../contracts/operations/pdf-reorder.js';
 import { pdfToImagesOptionsSchema } from '../contracts/operations/pdf-to-images.js';
+import { pdfOcrOptionsSchema } from '../contracts/operations/pdf-ocr.js';
+import { pdfToDocxOptionsSchema } from '../contracts/operations/pdf-to-docx.js';
+import { pdfToXlsxOptionsSchema } from '../contracts/operations/pdf-to-xlsx.js';
 import { targetSizeOptionsSchema } from '../contracts/operations/target-size.js';
 import { archiveZipCreateOptionsSchema } from '../contracts/operations/archive-zip-create.js';
 import { archiveZipExtractOptionsSchema } from '../contracts/operations/archive-zip-extract.js';
@@ -96,6 +99,21 @@ export const jobCreateInputSchema = z.discriminatedUnion('operation', [
     options: pdfToImagesOptionsSchema
   }).strict(),
   z.object({
+    operation: z.literal('pdf.ocr'),
+    inputFileIds: z.array(z.uuid()).length(1),
+    options: pdfOcrOptionsSchema.default({ language: 'ind+eng' })
+  }).strict(),
+  z.object({
+    operation: z.literal('pdf.to_docx'),
+    inputFileIds: z.array(z.uuid()).length(1),
+    options: pdfToDocxOptionsSchema.default({})
+  }).strict(),
+  z.object({
+    operation: z.literal('pdf.to_xlsx'),
+    inputFileIds: z.array(z.uuid()).length(1),
+    options: pdfToXlsxOptionsSchema.default({})
+  }).strict(),
+  z.object({
     operation: z.literal('archive.zip_create'),
     inputFileIds: z.array(z.uuid()).min(1).max(100),
     options: archiveZipCreateOptionsSchema.default({})
@@ -110,10 +128,10 @@ export const jobCreateInputSchema = z.discriminatedUnion('operation', [
 export type JobCreateInput = z.infer<typeof jobCreateInputSchema>;
 export type JobOperation = JobCreateInput['operation'];
 
-export const JOB_OPERATIONS: readonly JobOperation[] = ['noop.copy', 'doc.to_pdf', 'image.convert', 'image.resize', 'image.compress', 'image.strip_metadata', 'image.to_pdf', 'pdf.compress', 'compress.target_size', 'pdf.merge', 'pdf.split', 'pdf.extract_pages', 'pdf.rotate', 'pdf.reorder', 'pdf.to_images', 'archive.zip_create', 'archive.zip_extract'];
+export const JOB_OPERATIONS: readonly JobOperation[] = ['noop.copy', 'doc.to_pdf', 'image.convert', 'image.resize', 'image.compress', 'image.strip_metadata', 'image.to_pdf', 'pdf.compress', 'compress.target_size', 'pdf.merge', 'pdf.split', 'pdf.extract_pages', 'pdf.rotate', 'pdf.reorder', 'pdf.to_images', 'pdf.ocr', 'pdf.to_docx', 'pdf.to_xlsx', 'archive.zip_create', 'archive.zip_extract'];
 
 export function resourceClassForOperation(operation: JobOperation, inputMimes: readonly string[] = []): 'heavy' | 'light' {
-  if (operation === 'doc.to_pdf' || operation === 'pdf.compress') return 'heavy';
+  if (operation === 'doc.to_pdf' || operation === 'pdf.compress' || operation === 'pdf.ocr' || operation === 'pdf.to_docx' || operation === 'pdf.to_xlsx') return 'heavy';
   if (operation === 'compress.target_size' && inputMimes.includes('application/pdf')) return 'heavy';
   return 'light';
 }

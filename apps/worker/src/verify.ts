@@ -6,9 +6,11 @@ import type { AdapterOutputFile } from '@berkasly/core';
 
 import { verifyImage } from './verify/image.js';
 import { verifyPdf, type PdfExecutor } from './verify/pdf.js';
+import { verifyOfficeOutput } from './verify/ooxml.js';
 
 export { verifyPdf } from './verify/pdf.js';
 export { verifyImage } from './verify/image.js';
+export { verifyOfficeOutput, MAX_OFFICE_OUTPUT_BYTES, DOCX_MIME, XLSX_MIME } from './verify/ooxml.js';
 export type { PdfExecutor } from './verify/pdf.js';
 
 export interface VerifiedOutput {
@@ -16,6 +18,8 @@ export interface VerifiedOutput {
   sizeBytes: number;
   mime: string;
   pageCount?: number;
+  officeTableCount?: number;
+  officeSheetCount?: number;
   width?: number;
   height?: number;
   fileId?: string;
@@ -84,6 +88,17 @@ export async function verifyOutput(
         sizeBytes: verifiedPdf.sizeBytes,
         mime: output.mime,
         pageCount: verifiedPdf.pageCount
+      };
+    }
+    if (output.mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      || output.mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
+      const office = await verifyOfficeOutput(filePath, output.mime);
+      return {
+        output,
+        sizeBytes: office.sizeBytes,
+        mime: output.mime,
+        ...(office.tableCount === undefined ? {} : { officeTableCount: office.tableCount }),
+        ...(office.sheetCount === undefined ? {} : { officeSheetCount: office.sheetCount })
       };
     }
     if (output.mime === 'image/jpeg' || output.mime === 'image/png' || output.mime === 'image/webp'

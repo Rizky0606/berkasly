@@ -38,6 +38,8 @@ describe('file stream helpers', () => {
     expect(isPreviewMime('image/PNG')).toBe(true);
     expect(isPreviewMime('image/svg+xml')).toBe(false);
     expect(isPreviewMime('text/html')).toBe(false);
+    expect(isPreviewMime('application/vnd.openxmlformats-officedocument.wordprocessingml.document')).toBe(false);
+    expect(isPreviewMime('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')).toBe(false);
   });
 
   it('builds full and ranged response headers', () => {

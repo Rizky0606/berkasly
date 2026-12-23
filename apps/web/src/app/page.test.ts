@@ -47,6 +47,7 @@ describe('web workspace', () => {
       'rotate-pdf',
       'reorder-pdf',
       'pdf-to-images',
+      'ocr-pdf',
       'create-zip',
       'extract-zip'
     ]);
