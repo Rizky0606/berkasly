@@ -6,6 +6,8 @@ import { errorResponse } from './http.js';
 describe('errorResponse', () => {
   it.each([
     [ErrorCode.PASSWORD_PROTECTED, 400],
+    [ErrorCode.INVALID_PASSWORD, 400],
+    [ErrorCode.SECRET_UNAVAILABLE, 409],
     [ErrorCode.TOO_MANY_PAGES, 413],
     [ErrorCode.IMAGE_TOO_LARGE, 413],
     [ErrorCode.ENGINE_UNAVAILABLE, 503],

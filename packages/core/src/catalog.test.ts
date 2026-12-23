@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { getToolBySlug, listTools } from './catalog.js';
 
 describe('tool catalog', () => {
-  it('contains the four document conversion tools with serializable metadata', () => {
+  it('contains the document conversion tools with serializable metadata', () => {
     const tools = listTools();
     const documentTools = tools.filter((tool) => tool.category === 'documents');
 
@@ -11,13 +11,38 @@ describe('tool catalog', () => {
       'word-to-pdf',
       'excel-to-pdf',
       'powerpoint-to-pdf',
-      'text-to-pdf'
+      'text-to-pdf',
+      'odt-to-pdf',
+      'ods-to-pdf',
+      'odp-to-pdf',
+      'rtf-to-pdf',
+      'html-to-pdf'
     ]);
-    expect(documentTools.every((tool) => tool.operation === 'doc.to_pdf')).toBe(true);
-    expect(tools.filter((tool) => !['compress-pdf', 'compress-target-size', 'compress-pdf-target-size', 'merge-pdf', 'split-pdf', 'extract-pdf-pages', 'rotate-pdf', 'reorder-pdf', 'pdf-to-images', 'ocr-pdf', 'pdf-to-docx', 'pdf-to-xlsx', 'create-zip', 'extract-zip'].includes(tool.slug))
+    expect(documentTools.filter((tool) => tool.slug !== 'html-to-pdf').every((tool) => tool.operation === 'doc.to_pdf')).toBe(true);
+    expect(getToolBySlug('html-to-pdf')).toMatchObject({
+      operation: 'html.to_pdf', category: 'documents', accepts: ['text/html'], extensions: ['.html', '.htm'],
+      maxFiles: 1, maxUploadMb: 100, options: { properties: {}, additionalProperties: false }
+    });
+    expect(documentTools.find((tool) => tool.slug === 'odt-to-pdf')).toMatchObject({ accepts: ['application/vnd.oasis.opendocument.text'], extensions: ['.odt'] });
+    expect(documentTools.find((tool) => tool.slug === 'ods-to-pdf')).toMatchObject({ accepts: ['application/vnd.oasis.opendocument.spreadsheet'], extensions: ['.ods'] });
+    expect(documentTools.find((tool) => tool.slug === 'odp-to-pdf')).toMatchObject({ accepts: ['application/vnd.oasis.opendocument.presentation'], extensions: ['.odp'] });
+    expect(documentTools.find((tool) => tool.slug === 'rtf-to-pdf')).toMatchObject({ accepts: ['application/rtf'], extensions: ['.rtf'] });
+    expect(tools.filter((tool) => !['html-to-pdf', 'compress-pdf', 'compress-target-size', 'compress-pdf-target-size', 'merge-pdf', 'split-pdf', 'extract-pdf-pages', 'rotate-pdf', 'watermark-pdf', 'reorder-pdf', 'pdf-to-images', 'protect-pdf', 'unlock-pdf', 'ocr-pdf', 'pdf-to-docx', 'pdf-to-xlsx', 'pdf-to-txt', 'create-zip', 'extract-zip'].includes(tool.slug))
       .every((tool) => tool.maxFiles === 10 && tool.maxUploadMb === 100)).toBe(true);
     expect(tools.every((tool) => tool.options.type === 'object' && tool.options.additionalProperties === false)).toBe(true);
     expect(JSON.parse(JSON.stringify(tools))).toEqual(tools);
+  });
+
+  it('describes password protection and unlocking tools', () => {
+    expect(getToolBySlug('protect-pdf')).toMatchObject({
+      operation: 'pdf.protect', category: 'pdf', accepts: ['application/pdf'], maxFiles: 1,
+      options: { properties: {
+        allowPrinting: { type: 'boolean', default: true },
+        allowModifications: { type: 'boolean', default: true },
+        allowCopying: { type: 'boolean', default: true }
+      } }
+    });
+    expect(getToolBySlug('unlock-pdf')).toMatchObject({ operation: 'pdf.unlock', category: 'pdf', accepts: ['application/pdf'], maxFiles: 1, options: { properties: {} } });
   });
 
   it('describes PDF and target-size compression tools', () => {
@@ -92,12 +117,35 @@ describe('tool catalog', () => {
     });
 
     expect(getToolBySlug('pdf-to-docx')).toMatchObject({ operation: 'pdf.to_docx', category: 'pdf', accepts: ['application/pdf'], maxFiles: 1, maxUploadMb: 100, options: { properties: {}, additionalProperties: false } });
+    expect(getToolBySlug('pdf-to-txt')).toMatchObject({
+      operation: 'pdf.to_txt', category: 'pdf', accepts: ['application/pdf'], maxFiles: 1,
+      options: { properties: { preserveLayout: { type: 'boolean', default: false } }, additionalProperties: false }
+    });
     expect(getToolBySlug('pdf-to-xlsx')).toMatchObject({ operation: 'pdf.to_xlsx', category: 'pdf', accepts: ['application/pdf'], maxFiles: 1, maxUploadMb: 100, options: { properties: {}, additionalProperties: false } });
     expect(getToolBySlug('ocr-pdf')).toMatchObject({
       operation: 'pdf.ocr',
       accepts: ['application/pdf'],
       maxFiles: 1,
       options: { properties: { language: { enum: ['ind+eng', 'ind', 'eng'], default: 'ind+eng' } } }
+    });
+  });
+
+  it('describes PDF watermark options', () => {
+    expect(getToolBySlug('watermark-pdf')).toMatchObject({
+      operation: 'pdf.watermark',
+      category: 'pdf',
+      accepts: ['application/pdf'],
+      maxFiles: 1,
+      options: {
+        properties: {
+          text: { type: 'string', default: 'CONFIDENTIAL' },
+          position: { enum: ['center', 'top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'], default: 'center' },
+          opacity: { minimum: 0, maximum: 1, default: 0.25 },
+          rotation: { minimum: -180, maximum: 180, default: 0 },
+          ranges: { default: 'all' }
+        },
+        required: ['text']
+      }
     });
   });
 
@@ -154,6 +202,16 @@ describe('tool catalog', () => {
       extensions: ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic'],
       options: { properties: {}, additionalProperties: false }
     });
+  });
+
+  it('exposes AVIF only when the capability gate is enabled', () => {
+    const disabled = getToolBySlug('convert-image', { avifEnabled: false });
+    const enabled = getToolBySlug('convert-image', { avifEnabled: true });
+    expect(disabled?.accepts).not.toContain('image/avif');
+    expect(disabled?.options.properties.format).toMatchObject({ enum: ['jpeg', 'png', 'webp'] });
+    expect(enabled?.accepts).toContain('image/avif');
+    expect(enabled?.extensions).toContain('.avif');
+    expect(enabled?.options.properties.format).toMatchObject({ enum: ['jpeg', 'png', 'webp', 'avif'] });
   });
 
   it('resolves a known slug and leaves unknown slugs unresolved', () => {

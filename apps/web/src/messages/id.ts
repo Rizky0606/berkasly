@@ -9,6 +9,8 @@ const errorMessages: Record<ErrorCode, string> = {
   IMAGE_TOO_LARGE: 'Dimensi gambar melebihi batas yang diizinkan.',
   CORRUPT_FILE: 'File tidak dapat dibaca. Pastikan file tidak rusak.',
   PASSWORD_PROTECTED: 'File ini dilindungi password. Buka proteksinya terlebih dahulu.',
+  INVALID_PASSWORD: 'Password PDF salah atau tidak dapat digunakan.',
+  SECRET_UNAVAILABLE: 'Password tidak tersedia. Buat pekerjaan baru dan masukkan password kembali.',
   ENGINE_UNAVAILABLE: 'Engine pemrosesan tidak tersedia. Coba lagi nanti.',
   ENGINE_FAILED: 'Konversi gagal. Coba lagi atau gunakan file lain.',
   TIMEOUT: 'Proses terlalu lama dan dihentikan. Coba file yang lebih kecil.',
@@ -85,9 +87,10 @@ export const messages = {
     operations: {
       'noop.copy': 'Salin file', 'doc.to_pdf': 'Dokumen ke PDF', 'image.convert': 'Konversi gambar',
       'image.resize': 'Ubah ukuran gambar', 'image.compress': 'Kompres gambar', 'image.strip_metadata': 'Bersihkan metadata',
-      'image.to_pdf': 'Gambar ke PDF', 'pdf.compress': 'Kompres PDF', 'compress.target_size': 'Kompres ke ukuran target',
+      'image.to_pdf': 'Gambar ke PDF', 'html.to_pdf': 'HTML ke PDF', 'pdf.compress': 'Kompres PDF', 'compress.target_size': 'Kompres ke ukuran target',
       'pdf.merge': 'Gabungkan PDF', 'pdf.split': 'Pecah PDF', 'pdf.extract_pages': 'Ekstrak halaman',
-      'pdf.rotate': 'Putar PDF', 'pdf.reorder': 'Urutkan PDF', 'pdf.to_images': 'PDF ke gambar', 'pdf.ocr': 'PDF searchable',
+      'pdf.rotate': 'Putar PDF', 'pdf.watermark': 'Beri watermark pada PDF', 'pdf.reorder': 'Urutkan PDF', 'pdf.to_images': 'PDF ke gambar', 'pdf.to_txt': 'PDF ke teks', 'pdf.ocr': 'PDF searchable',
+      'pdf.protect': 'Lindungi PDF', 'pdf.unlock': 'Buka proteksi PDF',
       'archive.zip_create': 'Buat ZIP', 'archive.zip_extract': 'Ekstrak ZIP'
     },
     statuses: { QUEUED: 'Dalam antrean', RUNNING: 'Berjalan', COMPLETED: 'Selesai', FAILED: 'Gagal', CANCELLED: 'Dibatalkan' }
@@ -191,6 +194,8 @@ export const messages = {
     selectedFiles: (count: number) => `${count} file siap diproses`,
     noFileSelected: 'Belum ada file yang selesai diunggah.',
     process: 'Proses file',
+    secretLabel: 'Password PDF',
+    secretDescription: 'Password digunakan untuk proses ini dan tidak disimpan dalam opsi pekerjaan.',
     processing: 'Menyiapkan proses…',
     submitFailed: 'Job tidak dapat dibuat. Periksa file lalu coba lagi.',
     sessionError: 'Sesi tidak valid. Masuk kembali.',
@@ -235,7 +240,7 @@ export const messages = {
   job: {
     eyebrow: 'Hasil pekerjaan',
     title: 'Ruang hasil',
-    operation: (operation: string) => `Operasi: ${operation}`,
+    operation: (operation: string) => `Operasi: ${operation === 'pdf.protect' ? 'Lindungi PDF' : operation === 'pdf.unlock' ? 'Buka proteksi PDF' : operation}`,
     progressTitle: 'Proses sedang berjalan',
     resultTitle: 'Proses selesai',
     queuedDescription: 'Job menunggu giliran di antrean.',
@@ -364,6 +369,8 @@ export const messages = {
     errorTitle: 'Hasil tidak tersedia',
     suggestions: {
       password: 'Buka proteksi password file terlebih dahulu, lalu coba lagi.',
+      invalidPassword: 'Periksa password PDF yang dimasukkan, lalu buat job baru.',
+      newPasswordJob: 'Password sudah tidak tersedia. Buat job baru dan masukkan password kembali.',
       smaller: 'Coba file yang lebih kecil atau kurangi jumlah halaman.',
       retryLater: 'Tunggu sebentar lalu coba lagi.',
       generic: 'Periksa file dan opsi, lalu coba lagi.'

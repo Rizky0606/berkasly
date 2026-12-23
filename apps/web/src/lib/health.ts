@@ -14,7 +14,6 @@ export interface DeepHealthReport {
   checks: {
     database: HealthCheck;
     redis: HealthCheck;
-    gotenberg: HealthCheck;
     disk: HealthCheck & { freeBytes?: number; requiredBytes: number };
   };
 }
@@ -22,7 +21,6 @@ export interface DeepHealthReport {
 export interface HealthDependencies {
   database: { query(): Promise<void> };
   checkRedis: () => Promise<void>;
-  checkGotenberg: () => Promise<void>;
   dataDir: string;
   minFreeDiskMb: number;
   logger?: Logger;
@@ -43,14 +41,6 @@ async function runCheck(operation: () => Promise<void>, now: () => number): Prom
   } catch {
     return { status: 'error', latencyMs: elapsed(started, now), error: 'UNAVAILABLE' };
   }
-}
-
-export async function checkGotenberg(urlString: string): Promise<void> {
-  const response = await fetch(new URL('/health', urlString), {
-    signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS)
-  });
-  response.body?.cancel();
-  if (!response.ok) throw new Error(`Gotenberg health status ${response.status}`);
 }
 
 export async function checkDisk(
@@ -76,12 +66,11 @@ export async function checkDeepHealth(dependencies: HealthDependencies): Promise
   const now = dependencies.now ?? Date.now;
   const database = await runCheck(() => dependencies.database.query(), now);
   const redis = await runCheck(dependencies.checkRedis, now);
-  const gotenberg = await runCheck(dependencies.checkGotenberg, now);
   const disk = await checkDisk(dependencies.dataDir, dependencies.minFreeDiskMb);
-  const status = database.status === 'ok' && redis.status === 'ok' && gotenberg.status === 'ok' && disk.status === 'ok'
+  const status = database.status === 'ok' && redis.status === 'ok' && disk.status === 'ok'
     ? 'ok'
     : 'error';
-  const report: DeepHealthReport = { status, checks: { database, redis, gotenberg, disk } };
+  const report: DeepHealthReport = { status, checks: { database, redis, disk } };
   const failedChecks = Object.entries(report.checks)
     .filter(([, check]) => check.status !== 'ok')
     .map(([name]) => name);

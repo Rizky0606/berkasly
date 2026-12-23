@@ -81,10 +81,13 @@ Tidak melayani SVG atau HTML.
 ## Job
 
 ### `POST /api/jobs`
+
 ```json
 { "operation": "noop.copy", "inputFileIds": ["<uuid>"], "options": {} }
 ```
-→ `201 JobDto` (status `QUEUED`). M0-10 menyediakan `noop.copy` hanya saat `NODE_ENV` bukan `production`. Validasi mencakup body, UUID file, kepemilikan, role `ORIGINAL`, status belum dihapus/kedaluwarsa, dan opsi Zod. Operasi lain menyusul bersama adapter.
+→ `201 JobDto` (status `QUEUED`). M0-10 menyediakan `noop.copy` hanya saat `NODE_ENV` bukan `production`. Validasi mencakup body, UUID file, kepemilikan, role `ORIGINAL`, status belum dihapus/kedaluwarsa, dan opsi Zod.
+
+Operasi `html.to_pdf` menerima tepat satu file HTML yang sudah diunggah (`text/html`), tanpa URL dan tanpa opsi (`options: {}`). Worker mengirimnya ke Gotenberg Chromium; JavaScript dan request HTTP(S) diblokir oleh konfigurasi renderer. HTML tidak disajikan inline; PDF hasil mengikuti verifikasi dan preview worker yang sama dengan operasi PDF lainnya.
 
 ```ts
 type JobDto = {
@@ -119,7 +122,7 @@ Untuk `compress.target_size` pada PDF, warning `TARGET_NOT_REACHED` berarti selu
 Pemeriksaan ringan proses hidup tanpa dependency downstream.
 
 ### `GET /api/health/deep` (memerlukan sesi) → `200|503 DeepHealthReport`
-Memeriksa PostgreSQL, Redis/BullMQ, Gotenberg, dan ruang disk pada `DATA_DIR`. Respons `503` bila salah satu pemeriksaan gagal; detail hanya berupa status, latency, error class aman, dan angka ruang disk. Upload baru mengembalikan `507 INSUFFICIENT_STORAGE` bila ruang bebas di bawah `MIN_FREE_DISK_MB`.
+Memeriksa PostgreSQL, Redis/BullMQ, dan ruang disk pada `DATA_DIR`. Respons `503` bila salah satu pemeriksaan gagal; detail hanya berupa status, latency, error class aman, dan angka ruang disk. Gotenberg diperiksa oleh healthcheck worker, bukan endpoint deep web. Upload baru mengembalikan `507 INSUFFICIENT_STORAGE` bila ruang bebas di bawah `MIN_FREE_DISK_MB`.
 
 ## Contoh opsi per operasi (ringkas)
 

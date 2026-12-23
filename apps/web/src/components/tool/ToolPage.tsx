@@ -21,6 +21,7 @@ function formatBytes(bytes: number): string {
 function errorMessage(payload: unknown, fallback: string): string {
   if (typeof payload === 'object' && payload !== null && 'error' in payload) {
     const error = payload.error;
+    if (typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' && error.code in messages.errors) return messages.errors[error.code as keyof typeof messages.errors];
     if (typeof error === 'object' && error !== null && 'message' in error && typeof error.message === 'string') return error.message;
   }
   return fallback;
@@ -64,6 +65,7 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
   const router = useRouter();
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([]);
   const [options, setOptions] = useState<Record<string, unknown>>(() => initialOptions(tool));
+  const [secret, setSecret] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pageOrderReady, setPageOrderReady] = useState(false);
@@ -89,7 +91,7 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
       const response = await fetch('/api/jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': authPayload.csrfToken },
-        body: JSON.stringify({ operation: tool.operation, inputFileIds: uploadedFiles.map((file) => file.id), options })
+        body: JSON.stringify({ operation: tool.operation, inputFileIds: uploadedFiles.map((file) => file.id), options, ...(['pdf.protect', 'pdf.unlock'].includes(tool.operation) ? { secret } : {}) })
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) throw new Error(errorMessage(payload, messages.tool.submitFailed));
@@ -102,7 +104,8 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
   }
 
   const totalBytes = uploadedFiles.reduce((total, file) => total + file.sizeBytes, 0);
-  const canSubmit = uploadedFiles.length > 0 && !submitting && (tool.operation !== 'pdf.reorder' || pageOrderReady);
+  const canSubmit = uploadedFiles.length > 0 && !submitting && (tool.operation !== 'pdf.reorder' || pageOrderReady)
+    && (!['pdf.protect', 'pdf.unlock'].includes(tool.operation) || secret.length > 0);
   const uploadHint = messages.tool.uploadHint(tool.maxUploadMb, tool.maxFiles);
   const resizePreviews = tool.operation === 'image.resize'
     ? uploadedFiles.map((file) => ({ file, dimensions: resizePreview(options, file) }))
@@ -174,6 +177,13 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
             </section>
           )}
           {tool.operation !== 'pdf.reorder' && <OptionsForm schema={tool.options} value={options} onChange={setOptions} disabled={submitting} />}
+          {['pdf.protect', 'pdf.unlock'].includes(tool.operation) && (
+            <label className="option-field">
+              <span>{messages.tool.secretLabel}</span>
+              <input type="password" autoComplete="new-password" value={secret} required disabled={submitting} onChange={(event) => setSecret(event.target.value)} />
+              <small>{messages.tool.secretDescription}</small>
+            </label>
+          )}
           {tool.operation === 'image.resize' && (
             <section className="resize-preview" aria-labelledby="resize-preview-title">
               <h3 id="resize-preview-title">{messages.tool.resizePreviewTitle}</h3>

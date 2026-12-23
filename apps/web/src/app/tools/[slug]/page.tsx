@@ -1,13 +1,13 @@
 import { getToolBySlug } from '@berkasly/core';
 
 import ToolPage from '../../../components/tool/ToolPage';
-import { getServerRuntime } from '../../../lib/server.js';
+import { getCatalogCapabilities } from '../../../lib/server.js';
 import AppShell from '../../../components/layout/AppShell';
 import { messages } from '../../../messages/id';
 
 export default async function ToolRoute({ params }: Readonly<{ params: Promise<{ slug: string }> }>) {
   const { slug } = await params;
-  const tool = getToolBySlug(slug, { heifEnabled: getServerRuntime().config.HEIF_ENABLED });
+  const tool = getToolBySlug(slug, await getCatalogCapabilities());
 
   if (tool === undefined) {
     return (

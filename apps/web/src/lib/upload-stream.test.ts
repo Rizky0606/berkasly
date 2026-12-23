@@ -8,6 +8,56 @@ import { LocalStorageDriver } from '@berkasly/core';
 
 import { parseUploadStream } from './upload-stream.js';
 
+function largeOdtArchive(paddingSize = 2 * 1024 * 1024): Buffer {
+  const mimeType = Buffer.from('application/vnd.oasis.opendocument.text');
+  const name = Buffer.from('mimetype');
+  const local = Buffer.alloc(30 + name.byteLength + mimeType.byteLength);
+  local.writeUInt32LE(0x04034b50, 0);
+  local.writeUInt16LE(20, 4);
+  local.writeUInt32LE(mimeType.byteLength, 18);
+  local.writeUInt32LE(mimeType.byteLength, 22);
+  local.writeUInt16LE(name.byteLength, 26);
+  name.copy(local, 30);
+  mimeType.copy(local, 30 + name.byteLength);
+
+  const padding = Buffer.alloc(paddingSize);
+  const paddingName = Buffer.from('content.xml');
+  const paddingLocal = Buffer.alloc(30 + paddingName.byteLength + padding.byteLength);
+  paddingLocal.writeUInt32LE(0x04034b50, 0);
+  paddingLocal.writeUInt16LE(20, 4);
+  paddingLocal.writeUInt32LE(padding.byteLength, 18);
+  paddingLocal.writeUInt32LE(padding.byteLength, 22);
+  paddingLocal.writeUInt16LE(paddingName.byteLength, 26);
+  paddingName.copy(paddingLocal, 30);
+  padding.copy(paddingLocal, 30 + paddingName.byteLength);
+
+  const entry = Buffer.alloc(46 + name.byteLength);
+  entry.writeUInt32LE(0x02014b50, 0);
+  entry.writeUInt16LE(20, 4);
+  entry.writeUInt16LE(20, 6);
+  entry.writeUInt32LE(mimeType.byteLength, 20);
+  entry.writeUInt32LE(mimeType.byteLength, 24);
+  entry.writeUInt16LE(name.byteLength, 28);
+  name.copy(entry, 46);
+  const paddingEntry = Buffer.alloc(46 + paddingName.byteLength);
+  paddingEntry.writeUInt32LE(0x02014b50, 0);
+  paddingEntry.writeUInt16LE(20, 4);
+  paddingEntry.writeUInt16LE(20, 6);
+  paddingEntry.writeUInt32LE(padding.byteLength, 20);
+  paddingEntry.writeUInt32LE(padding.byteLength, 24);
+  paddingEntry.writeUInt16LE(paddingName.byteLength, 28);
+  paddingEntry.writeUInt32LE(local.byteLength, 42);
+  paddingName.copy(paddingEntry, 46);
+
+  const central = Buffer.concat([entry, paddingEntry]);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(2, 8);
+  end.writeUInt16LE(2, 10);
+  end.writeUInt32LE(central.byteLength, 12);
+  end.writeUInt32LE(local.byteLength + paddingLocal.byteLength, 16);
+  return Buffer.concat([local, paddingLocal, central, end]);
+}
 function multipart(parts: Array<{ name: string; filename: string; body: Buffer }>): Request {
   const boundary = `----berkasly-${Math.random().toString(16).slice(2)}`;
   const chunks: Buffer[] = [];
@@ -24,6 +74,39 @@ function multipart(parts: Array<{ name: string; filename: string; body: Buffer }
 }
 
 describe('parseUploadStream', () => {
+  it('detects ODT when its ZIP directory is beyond the magic prefix limit', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'berkasly-upload-'));
+    try {
+      const [part] = await parseUploadStream(multipart([{ name: 'files', filename: 'laporan.odt', body: largeOdtArchive() }]), {
+        maxBytes: 3 * 1024 * 1024,
+        maxFiles: 1,
+        storage: new LocalStorageDriver(root)
+      });
+      expect(part?.mime).toBe('application/vnd.oasis.opendocument.text');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('detects ODT when its central directory straddles the magic prefix limit', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'berkasly-upload-'));
+    const localHeadersSize = 30 + Buffer.byteLength('mimetype') + Buffer.byteLength('application/vnd.oasis.opendocument.text')
+      + 30 + Buffer.byteLength('content.xml');
+    try {
+      const [part] = await parseUploadStream(multipart([{
+        name: 'files', filename: 'laporan.odt',
+        body: largeOdtArchive(2 * 1024 * 1024 - localHeadersSize - 1)
+      }]), {
+        maxBytes: 3 * 1024 * 1024,
+        maxFiles: 1,
+        storage: new LocalStorageDriver(root)
+      });
+      expect(part?.mime).toBe('application/vnd.oasis.opendocument.text');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('detects content and keeps a Unicode 300-character name as metadata', async () => {
     const root = await mkdtemp(join(tmpdir(), 'berkasly-upload-'));
     try {

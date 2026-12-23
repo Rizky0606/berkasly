@@ -78,7 +78,7 @@ services:
     volumes:
       - appdata:/data
       - workdata:/work
-    networks: [internal, alert-link]
+    networks: [internal, alert-link, renderer]
     depends_on:
       postgres:
         condition: service_healthy
@@ -134,7 +134,7 @@ services:
     build:
       context: .
       dockerfile: infra/docker/gotenberg.Dockerfile
-    image: berkasly-gotenberg:8.25.0-fonts
+    image: berkasly-gotenberg:9.16.0-fonts
     restart: unless-stopped
     # Flag dapat berbeda antarversi — verifikasi dengan `gotenberg --help` pada versi yang dipakai.
     command:
@@ -142,7 +142,11 @@ services:
       - "--api-timeout=120s"
       - "--libreoffice-restart-after=20"
       - "--chromium-disable-javascript=true"
-    networks: [internal]
+      - "--chromium-deny-list=^file:(?!//\\/tmp/).*"
+      - "--chromium-deny-list=^https?://"
+      - "--chromium-deny-private-ips=true"
+      - "--chromium-deny-public-ips=true"
+    networks: [renderer]
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3000/health"]
       interval: 15s
@@ -208,7 +212,9 @@ networks:
     internal: true         # worker ↔ relay only; worker retains no outbound internet access
   alert-egress: {}         # only the Telegram relay uses outbound HTTPS
   internal:
-    internal: true         # tanpa akses keluar (Gotenberg/worker tidak bisa menjangkau internet). Untuk M6 (AI provider) buat network egress terpisah khusus modul AI.
+    internal: true         # tanpa akses keluar (worker tidak bisa menjangkau internet). Untuk M6 (AI provider) buat network egress terpisah khusus modul AI.
+  renderer:
+    internal: true         # hanya worker ↔ Gotenberg; Chromium tidak punya jalur egress.
 
 volumes:
   pgdata:

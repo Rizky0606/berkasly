@@ -27,9 +27,12 @@ describe('worker healthcheck', () => {
       writeFileSync(join(sharpDirectory, 'index.cjs'), "exports.versions = { vips: 'test' };\n");
       writeFileSync(join(directory, 'package.json'), JSON.stringify({ type: 'module' }));
       writeFileSync(join(directory, 'healthcheck.ts'), readFileSync(healthcheckSource));
+      writeFileSync(join(directory, 'fetch.mjs'), "globalThis.fetch = async () => ({ ok: true, body: null });\n");
+      writeFileSync(join(directory, 'runner.mjs'), "import './fetch.mjs';\nimport './healthcheck.ts';\n");
 
-      const result = spawnSync(process.execPath, [join(directory, 'healthcheck.ts')], {
-        env: { ...process.env, PATH: `${binaryDirectory}${delimiter}${process.env.PATH ?? ''}` },
+      const result = spawnSync(process.execPath, ['runner.mjs'], {
+        cwd: directory,
+        env: { ...process.env, GOTENBERG_URL: 'http://gotenberg:3000', PATH: `${binaryDirectory}${delimiter}${process.env.PATH ?? ''}` },
         encoding: 'utf8'
       });
 

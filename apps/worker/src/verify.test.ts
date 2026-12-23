@@ -1,9 +1,9 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { truncate } from 'node:fs/promises';
 
-import { AppError, ErrorCode } from '@berkasly/core';
+import { AppError, ErrorCode, MAX_MAGIC_SCAN_BYTES } from '@berkasly/core';
 import sharp from 'sharp';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -146,6 +146,17 @@ async function imageFixture(): Promise<{ root: string; workDir: string; path: st
 }
 
 describe('PDF verifier and thumbnail', () => {
+  it.each([MAX_MAGIC_SCAN_BYTES - 1, MAX_MAGIC_SCAN_BYTES])(
+    'verifies UTF-8 TXT output when a multibyte character starts at byte %s', async (prefixLength) => {
+      const item = await fixture();
+      const path = join(item.workDir, 'output.txt');
+      await writeFile(path, `${'x'.repeat(prefixLength)}🌏`, 'utf8');
+
+      await expect(verifyOutput(image(path, 'text/plain; charset=utf-8'), item.workDir)).resolves.toMatchObject({
+        mime: 'text/plain; charset=utf-8'
+      });
+    }
+  );
   it('counts DOCX tables and XLSX sheets from verified XML entries', async () => {
     const item = await fixture();
     const docxPath = join(item.workDir, 'counted.docx');
@@ -157,8 +168,43 @@ describe('PDF verifier and thumbnail', () => {
       { name: 'xl/worksheets/sheet1.xml', contents: '<worksheet/>' },
       { name: 'xl/worksheets/sheet2.xml', contents: '<worksheet/>' }
     ]));
+    const odtMime = 'application/vnd.oasis.opendocument.text';
+    const odtPath = join(item.workDir, 'counted.odt');
+    const invalidOdtPath = join(item.workDir, 'invalid.odt');
+    await writeFile(odtPath, zip([{ name: 'mimetype', contents: odtMime }]));
+    await writeFile(invalidOdtPath, zip([{ name: 'content.xml', contents: '<document/>' }]));
+    expect(await verifyOutput(image(odtPath, odtMime), item.workDir)).toMatchObject({ mime: odtMime });
+    await expect(verifyOutput(image(invalidOdtPath, odtMime), item.workDir)).rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+
     expect(await verifyOutput(image(docxPath, DOCX_MIME), item.workDir)).toMatchObject({ officeTableCount: 2 });
     expect(await verifyOutput(image(xlsxPath, XLSX_MIME), item.workDir)).toMatchObject({ officeSheetCount: 2 });
+  });
+
+  it('verifies large ODF packages without accepting arbitrary ZIP output', async () => {
+    const item = await fixture();
+    const odtMime = 'application/vnd.oasis.opendocument.text';
+    const largeOdtPath = join(item.workDir, 'large.odt');
+    const largeZipPath = join(item.workDir, 'large.zip');
+    const boundaryOdtPath = join(item.workDir, 'boundary.odt');
+    const boundaryZipPath = join(item.workDir, 'boundary.zip');
+    const content = 'x'.repeat(MAX_MAGIC_SCAN_BYTES + 1024);
+    const boundaryContent = 'x'.repeat(MAX_MAGIC_SCAN_BYTES - 30 - Buffer.byteLength('mimetype') - Buffer.byteLength(odtMime)
+      - 30 - Buffer.byteLength('content.xml') - 1);
+    await writeFile(largeOdtPath, zip([
+      { name: 'mimetype', contents: odtMime },
+      { name: 'content.xml', contents: content }
+    ]));
+    await writeFile(largeZipPath, zip([{ name: 'content.xml', contents: content }]));
+    await writeFile(boundaryOdtPath, zip([
+      { name: 'mimetype', contents: odtMime },
+      { name: 'content.xml', contents: boundaryContent }
+    ]));
+    await writeFile(boundaryZipPath, zip([{ name: 'content.xml', contents: boundaryContent }]));
+
+    await expect(verifyOutput(image(largeOdtPath, odtMime), item.workDir)).resolves.toMatchObject({ mime: odtMime });
+    await expect(verifyOutput(image(largeZipPath, odtMime), item.workDir)).rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+    await expect(verifyOutput(image(boundaryOdtPath, odtMime), item.workDir)).resolves.toMatchObject({ mime: odtMime });
+    await expect(verifyOutput(image(boundaryZipPath, odtMime), item.workDir)).rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
   });
 
   it('accepts structurally valid DOCX and XLSX packages', async () => {
@@ -253,6 +299,27 @@ describe('PDF verifier and thumbnail', () => {
     expect(verified).toMatchObject({ mime: 'image/png', width: 4, height: 3 });
   });
 
+  it('accepts AVIF output only when AVIF brand and image decode are both valid', async () => {
+    const item = await imageFixture();
+    const bytes = await sharp(item.path).avif().toBuffer();
+    await writeFile(item.path, bytes);
+    await expect(verifyOutput(image(item.path, 'image/avif'), item.workDir))
+      .resolves.toMatchObject({ mime: 'image/avif', width: 4, height: 3 });
+    await writeFile(item.path, bytes.subarray(0, 396));
+    await expect(verifyOutput(image(item.path, 'image/avif'), item.workDir))
+      .rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+    const heif = await readFile(new URL('../../../tests/fixtures/image-heic-orientation-6.heic', import.meta.url));
+    await writeFile(item.path, heif);
+    await expect(verifyOutput(image(item.path, 'image/avif'), item.workDir))
+      .rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+    const malformedBrand = Buffer.from(bytes);
+    malformedBrand.write('heic', 8, 'ascii');
+    malformedBrand.write('mif1', 20, 'ascii');
+    await writeFile(item.path, malformedBrand);
+    await expect(verifyOutput(image(item.path, 'image/avif'), item.workDir))
+      .rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+  });
+
   it('rejects an image with a mismatched expected format or corrupt bytes', async () => {
     const item = await imageFixture();
     await expect(verifyOutput(image(item.path, 'image/jpeg'), item.workDir))
@@ -301,6 +368,23 @@ describe('PDF verifier and thumbnail', () => {
     const executor = vi.fn<PdfExecutor>(async () => ({ stdout: '', stderr: 'renderer failed', exitCode: 1, signal: null }));
     await expect(createPdfThumbnail(item.path, item.workDir, 'laporan.pdf', executor))
       .rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+  });
+
+  it('passes the supplied password file to both QPDF validation calls', async () => {
+    const item = await fixture();
+    const passwordFile = join(item.workDir, 'password.txt');
+    await writeFile(passwordFile, 'user secret\n', { mode: 0o600 });
+    const executor = vi.fn<PdfExecutor>(async (_command, args) => ({
+      stdout: args?.[1] === '--show-npages' ? '1\n' : '',
+      stderr: '',
+      exitCode: 0,
+      signal: null
+    }));
+
+    await verifyPdf(item.path, executor, undefined, undefined, passwordFile);
+
+    expect(executor).toHaveBeenNthCalledWith(1, 'qpdf', [`--password-file=${passwordFile}`, '--check', item.path], expect.any(Object));
+    expect(executor).toHaveBeenNthCalledWith(2, 'qpdf', [`--password-file=${passwordFile}`, '--show-npages', item.path], expect.any(Object));
   });
 
   it('runs qpdf check and requires a positive page count', async () => {

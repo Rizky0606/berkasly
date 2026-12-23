@@ -42,7 +42,8 @@ export async function verifyPdf(
   pdfPath: string,
   executor: PdfExecutor = safeExec,
   signal?: AbortSignal,
-  maxPages?: number
+  maxPages?: number,
+  passwordFile?: string
 ): Promise<{ sizeBytes: number; pageCount: number }> {
   const sizeBytes = await assertNonEmptyRegularFile(pdfPath, invalidPdf);
   const executionOptions: SafeExecOptions = {
@@ -52,8 +53,9 @@ export async function verifyPdf(
     maxStderrBytes: MAX_ENGINE_OUTPUT_BYTES
   };
 
+  const passwordArgs = passwordFile === undefined ? [] : [`--password-file=${passwordFile}`];
   try {
-    const checked = await executor('qpdf', ['--check', pdfPath], executionOptions);
+    const checked = await executor('qpdf', [...passwordArgs, '--check', pdfPath], executionOptions);
     if (checked.exitCode !== 0) throw invalidPdf();
   } catch (error) {
     if (preserveEngineError(error)) throw error;
@@ -61,7 +63,7 @@ export async function verifyPdf(
   }
 
   try {
-    const pages = await executor('qpdf', ['--show-npages', pdfPath], executionOptions);
+    const pages = await executor('qpdf', [...passwordArgs, '--show-npages', pdfPath], executionOptions);
     const pageText = pages.stdout.trim();
     if (pages.exitCode !== 0 || !/^[1-9][0-9]*$/u.test(pageText)) throw invalidPdf();
     const pageCount = Number(pageText);

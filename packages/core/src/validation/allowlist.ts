@@ -3,6 +3,7 @@ import type { DetectedFile, FileType } from './magic.js';
 
 export type OperationId =
   | 'doc.to_pdf'
+  | 'html.to_pdf'
   | 'image.convert'
   | 'image.resize'
   | 'image.compress'
@@ -12,12 +13,14 @@ export type OperationId =
   | 'pdf.merge'
   | 'pdf.split'
   | 'pdf.rotate'
+  | 'pdf.watermark'
   | 'pdf.extract_pages'
   | 'pdf.reorder'
   | 'pdf.to_images'
   | 'pdf.ocr'
   | 'pdf.to_docx'
   | 'pdf.to_xlsx'
+  | 'pdf.to_txt'
   | 'compress.target_size'
   | 'archive.zip_create'
   | 'archive.zip_extract';
@@ -29,21 +32,28 @@ const ALL_FILE_TYPES: readonly FileType[] = [
   'webp',
   'gif',
   'heif',
+  'avif',
   'zip',
   'docx',
   'xlsx',
   'pptx',
-  'txt'
+  'txt',
+  'odt',
+  'ods',
+  'odp',
+  'rtf',
+  'html'
 ];
 
 const IMAGE_TYPES: readonly FileType[] = ['jpeg', 'png', 'webp', 'heif'];
 const STRIP_METADATA_TYPES: readonly FileType[] = [...IMAGE_TYPES, 'gif'];
-const CONVERT_IMAGE_TYPES: readonly FileType[] = ['jpeg', 'png', 'webp', 'gif', 'heif'];
+const CONVERT_IMAGE_TYPES: readonly FileType[] = ['jpeg', 'png', 'webp', 'gif', 'heif', 'avif'];
 const COMMON_IMAGE_TYPES: readonly FileType[] = ['jpeg', 'png', 'webp'];
 const PDF_TYPES: readonly FileType[] = ['pdf'];
 
 export const OPERATION_ALLOWLIST: Readonly<Record<OperationId, readonly FileType[]>> = {
-  'doc.to_pdf': ['docx', 'xlsx', 'pptx', 'txt'],
+  'doc.to_pdf': ['docx', 'xlsx', 'pptx', 'txt', 'odt', 'ods', 'odp', 'rtf'],
+  'html.to_pdf': ['html'],
   'image.convert': CONVERT_IMAGE_TYPES,
   'image.resize': COMMON_IMAGE_TYPES,
   'image.compress': COMMON_IMAGE_TYPES,
@@ -53,12 +63,14 @@ export const OPERATION_ALLOWLIST: Readonly<Record<OperationId, readonly FileType
   'pdf.merge': PDF_TYPES,
   'pdf.split': PDF_TYPES,
   'pdf.rotate': PDF_TYPES,
+  'pdf.watermark': PDF_TYPES,
   'pdf.extract_pages': PDF_TYPES,
   'pdf.reorder': PDF_TYPES,
   'pdf.to_images': PDF_TYPES,
   'pdf.ocr': PDF_TYPES,
   'pdf.to_docx': PDF_TYPES,
   'pdf.to_xlsx': PDF_TYPES,
+  'pdf.to_txt': PDF_TYPES,
   'compress.target_size': ['jpeg', 'png', 'webp', 'pdf'],
   'archive.zip_create': ALL_FILE_TYPES,
   'archive.zip_extract': ['zip']

@@ -4,6 +4,7 @@ import { basename, extname, join } from 'node:path';
 import sharp from 'sharp';
 import { imageConvertOptionsSchema, type ImageConvertOptions } from '../../contracts/operations/image-convert.js';
 import { AppError, ErrorCode } from '../../errors.js';
+import { hasAvifBrand } from '../../validation/magic.js';
 import { safeExec, type SafeExecOptions, type SafeExecResult } from '../../exec/safe-exec.js';
 import type { Adapter, AdapterContext, AdapterInputFile, AdapterResult } from '../types.js';
 
@@ -12,17 +13,20 @@ const PNG_MIME = 'image/png';
 const WEBP_MIME = 'image/webp';
 const GIF_MIME = 'image/gif';
 const HEIF_MIME = 'image/heif';
+const AVIF_MIME = 'image/avif';
 const HEIF_CONVERT = 'heif-convert';
-const SUPPORTED_INPUT_MIMES = new Set([JPEG_MIME, PNG_MIME, WEBP_MIME, GIF_MIME, HEIF_MIME]);
+const COMMON_INPUT_MIMES = [JPEG_MIME, PNG_MIME, WEBP_MIME, GIF_MIME, HEIF_MIME];
 const OUTPUT_MIMES: Record<ImageConvertOptions['format'], string> = {
   jpeg: JPEG_MIME,
   png: PNG_MIME,
-  webp: WEBP_MIME
+  webp: WEBP_MIME,
+  avif: AVIF_MIME
 };
 const OUTPUT_EXTENSIONS: Record<ImageConvertOptions['format'], string> = {
   jpeg: 'jpg',
   png: 'png',
-  webp: 'webp'
+  webp: 'webp',
+  avif: 'avif'
 };
 export type ImageConvertExecutor = (
   command: string,
@@ -74,6 +78,26 @@ function expectedInputFormat(mime: string): string {
   return 'webp';
 }
 
+type SharpAvifPipeline = ReturnType<typeof sharp> & { avif: (options?: { quality?: number }) => ReturnType<typeof sharp> };
+
+export async function probeSharpAvifCodec(): Promise<boolean> {
+  try {
+    const encoded = await (sharp({ create: { width: 1, height: 1, channels: 3, background: '#fff' } }) as SharpAvifPipeline)
+      .avif({ quality: 50 }).toBuffer();
+    if (!hasAvifBrand(encoded)) return false;
+    const decoded = await sharp(encoded, { failOn: 'error', limitInputPixels: 1 })
+      .raw().toBuffer({ resolveWithObject: true });
+    return decoded.info.width === 1 && decoded.info.height === 1
+      && decoded.info.channels === 3 && decoded.data.byteLength === 3;
+  } catch {
+    return false;
+  }
+}
+
+export interface SharpImageConvertCapabilities {
+  avifEnabled?: boolean;
+}
+
 function mapSharpError(code: ErrorCode, error: unknown): AppError {
   if (error instanceof AppError) return error;
   if (error instanceof Error && /pixel limit|too many pixels/iu.test(error.message)) {
@@ -82,21 +106,23 @@ function mapSharpError(code: ErrorCode, error: unknown): AppError {
   return safeError(code);
 }
 
-function createImageConvertAdapter(executor: ImageConvertExecutor): Adapter<ImageConvertOptions> {
+function createImageConvertAdapter(executor: ImageConvertExecutor, capabilities: SharpImageConvertCapabilities): Adapter<ImageConvertOptions> {
+  const supportedInputMimes = new Set([...COMMON_INPUT_MIMES, ...(capabilities.avifEnabled === true ? [AVIF_MIME] : [])]);
   return {
     id: 'sharp.convert',
     operation: 'image.convert',
     resourceClass: 'light',
     optionsSchema: imageConvertOptionsSchema,
-    canHandle: (inputs) => inputs.length === 1 && inputs[0] !== undefined && SUPPORTED_INPUT_MIMES.has(inputs[0].mime),
+    canHandle: (inputs) => inputs.length === 1 && inputs[0] !== undefined && supportedInputMimes.has(inputs[0].mime),
     async run(context): Promise<AdapterResult> {
       if (context.signal.aborted) throw cancelled();
       const input = context.inputs[0];
-      if (input === undefined || !SUPPORTED_INPUT_MIMES.has(input.mime)) {
+      if (input === undefined || !supportedInputMimes.has(input.mime)) {
         throw input === undefined ? safeError(ErrorCode.TYPE_MISMATCH) : inputTypeError(input);
       }
       const options = imageConvertOptionsSchema.parse(context.options);
-      if (input.mime === GIF_MIME || (input.mime === HEIF_MIME && options.format === 'png')) {
+      if (input.mime === GIF_MIME || (input.mime === HEIF_MIME && options.format === 'png')
+        || (options.format === 'avif' && capabilities.avifEnabled !== true)) {
         throw safeError(ErrorCode.UNSUPPORTED_TYPE);
       }
       await context.progress('processing', 'Mengonversi gambar.');
@@ -104,7 +130,7 @@ function createImageConvertAdapter(executor: ImageConvertExecutor): Adapter<Imag
       const outputPath = join(context.workDir, `${context.jobId}-${input.id}-image.${OUTPUT_EXTENSIONS[options.format]}`);
       const temporaryPath = input.mime === HEIF_MIME ? join(context.workDir, `${context.jobId}-${input.id}-heif.jpg`) : undefined;
       let sourcePath = input.path;
-      let sourceBytes: Buffer | undefined;
+      let sourceBytes: Buffer | undefined = input.mime === AVIF_MIME ? await readFile(input.path) : undefined;
       try {
         await mkdir(context.workDir, { recursive: true });
         if (temporaryPath !== undefined) {
@@ -120,6 +146,9 @@ function createImageConvertAdapter(executor: ImageConvertExecutor): Adapter<Imag
         }
 
         const source = sourceBytes === undefined ? sourcePath : sourceBytes;
+        if (input.mime === AVIF_MIME && !hasAvifBrand(sourceBytes ?? Buffer.alloc(0))) {
+          throw safeError(ErrorCode.TYPE_MISMATCH);
+        }
         let sourceMetadata: SharpMetadata;
         try {
           sourceMetadata = await sharp(source, {
@@ -130,7 +159,9 @@ function createImageConvertAdapter(executor: ImageConvertExecutor): Adapter<Imag
           throw mapSharpError(input.mime === HEIF_MIME ? ErrorCode.OUTPUT_INVALID : ErrorCode.CORRUPT_FILE, error);
         }
         if (isGif(sourceMetadata.format, input.mime)) throw safeError(ErrorCode.UNSUPPORTED_TYPE);
-        if (input.mime !== HEIF_MIME && sourceMetadata.format !== expectedInputFormat(input.mime)) {
+        if (input.mime === AVIF_MIME
+          ? sourceMetadata.format !== 'heif'
+          : input.mime !== HEIF_MIME && sourceMetadata.format !== expectedInputFormat(input.mime)) {
           throw safeError(ErrorCode.TYPE_MISMATCH);
         }
         const sourceWidth = sourceMetadata.width;
@@ -153,6 +184,8 @@ function createImageConvertAdapter(executor: ImageConvertExecutor): Adapter<Imag
           pipeline = pipeline.jpeg({ quality: options.quality, mozjpeg: true });
         } else if (options.format === 'webp') {
           pipeline = pipeline.webp({ quality: options.quality });
+        } else if (options.format === 'avif') {
+          pipeline = (pipeline as SharpAvifPipeline).avif({ quality: options.quality });
         } else {
           pipeline = pipeline.png();
         }
@@ -165,7 +198,10 @@ function createImageConvertAdapter(executor: ImageConvertExecutor): Adapter<Imag
         } catch (error) {
           throw mapSharpError(ErrorCode.OUTPUT_INVALID, error);
         }
-        if (outputMetadata.format !== options.format || !hasValidDimensions(outputMetadata.width, outputMetadata.height)) {
+        if ((options.format === 'avif'
+          ? (!hasAvifBrand(await readFile(outputPath)) || outputMetadata.format !== 'heif')
+          : outputMetadata.format !== options.format)
+          || !hasValidDimensions(outputMetadata.width, outputMetadata.height)) {
           throw safeError(ErrorCode.OUTPUT_INVALID);
         }
 
@@ -191,8 +227,13 @@ function createImageConvertAdapter(executor: ImageConvertExecutor): Adapter<Imag
   };
 }
 
-export const imageConvertAdapter: Adapter<ImageConvertOptions> = createImageConvertAdapter(safeExec);
+export const imageConvertAdapter: Adapter<ImageConvertOptions> = createImageConvertAdapter(safeExec, {});
 
-export function createSharpImageConvertAdapter(executor: ImageConvertExecutor = safeExec): Adapter<ImageConvertOptions> {
-  return executor === safeExec ? imageConvertAdapter : createImageConvertAdapter(executor);
+export function createSharpImageConvertAdapter(
+  executor: ImageConvertExecutor = safeExec,
+  capabilities: SharpImageConvertCapabilities = {}
+): Adapter<ImageConvertOptions> {
+  return executor === safeExec && capabilities.avifEnabled !== true
+    ? imageConvertAdapter
+    : createImageConvertAdapter(executor, capabilities);
 }

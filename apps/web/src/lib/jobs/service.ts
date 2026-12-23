@@ -114,19 +114,31 @@ export async function createOwnerJob(
 
   const id = randomUUID();
   const queue: QueueName = resourceClassForOperation(input.operation, files.map((file) => file.mime));
-  const job = await database.job.create({
-    data: {
-      id, userId, operation: input.operation, queue, status: JobStatus.QUEUED,
-      options: input.options,
-      inputs: { create: fileIds.map((fileId, position) => ({ fileId, position })) }
-    },
-    select: JOB_SELECT
-  });
+  const secret = 'secret' in input ? input.secret : undefined;
+  if (secret !== undefined) await queueBroker.setSecret(id, secret);
+
+  let job: JobRecord;
+  try {
+    job = await database.job.create({
+      data: {
+        id, userId, operation: input.operation, queue, status: JobStatus.QUEUED,
+        options: input.options,
+        inputs: { create: fileIds.map((fileId, position) => ({ fileId, position })) }
+      },
+      select: JOB_SELECT
+    });
+  } catch (error) {
+    if (secret !== undefined) await queueBroker.deleteSecret(id).catch(() => undefined);
+    throw error;
+  }
   const queueJob: QueueJobData = { jobId: job.id, operation: job.operation, userId: job.userId };
   try {
     await queueBroker.enqueue(queue, queueJob);
   } catch (error) {
-    await database.job.deleteMany({ where: { id, status: JobStatus.QUEUED } });
+    await Promise.allSettled([
+      database.job.deleteMany({ where: { id, status: JobStatus.QUEUED } }),
+      ...(secret === undefined ? [] : [queueBroker.deleteSecret(id)])
+    ]);
     throw error;
   }
   return toJobDto(job);
@@ -181,12 +193,14 @@ export async function deleteOwnerJob(
   database: Pick<PrismaClient, 'job' | 'storedFile'>,
   storage: { delete(key: string): Promise<void> },
   userId: string,
-  jobId: string
+  jobId: string,
+  queueBroker: JobQueueBroker
 ): Promise<void> {
   const job = await findOwnedJob(database, userId, jobId);
   if (job.status === JobStatus.QUEUED || job.status === JobStatus.RUNNING) {
     throw new AppError(ErrorCode.CONFLICT, 'Job yang sedang berjalan tidak dapat dihapus.');
   }
+  await queueBroker.deleteSecret(job.id);
   for (const file of job.outputs) {
     await storage.delete(file.storageKey);
     await database.storedFile.delete({ where: { id: file.id } });
@@ -198,7 +212,8 @@ export async function deleteOwnerJobs(
   database: Pick<PrismaClient, 'job' | 'storedFile'>,
   storage: { delete(key: string): Promise<void> },
   userId: string,
-  jobIds: string[]
+  jobIds: string[],
+  queueBroker: JobQueueBroker
 ): Promise<void> {
   const uniqueIds = [...new Set(jobIds)];
   if (uniqueIds.length === 0 || uniqueIds.length > 100 || uniqueIds.some((id) => !UUID_SCHEMA.test(id))) {
@@ -209,7 +224,7 @@ export async function deleteOwnerJobs(
   if (jobs.some((job) => job.status === JobStatus.QUEUED || job.status === JobStatus.RUNNING)) {
     throw new AppError(ErrorCode.CONFLICT, 'Job yang sedang berjalan tidak dapat dihapus.');
   }
-  for (const job of jobs) await deleteOwnerJob(database, storage, userId, job.id);
+  for (const job of jobs) await deleteOwnerJob(database, storage, userId, job.id, queueBroker);
 }
 
 export async function retryOwnerJob(
@@ -222,6 +237,9 @@ export async function retryOwnerJob(
   const job = await findOwnedJob(database, userId, jobId);
   if (job.status !== JobStatus.FAILED && job.status !== JobStatus.CANCELLED) {
     throw new AppError(ErrorCode.CONFLICT, 'Job hanya dapat diulangi setelah gagal atau dibatalkan.');
+  }
+  if (job.operation === 'pdf.protect' || job.operation === 'pdf.unlock') {
+    throw new AppError(ErrorCode.CONFLICT, 'Job PDF berpassword harus dibuat ulang dengan password baru.');
   }
   return createOwnerJob(config, database, userId, {
     operation: job.operation,
@@ -244,6 +262,7 @@ export async function cancelOwnerJob(
     data: { status: JobStatus.CANCELLED, finishedAt: new Date(), errorCode: ErrorCode.CANCELLED, errorMessage: 'Job dibatalkan.' }
   });
   if (update.count === 0) throw new AppError(ErrorCode.CONFLICT, 'Status job berubah; silakan muat ulang.');
+  await queueBroker.deleteSecret(job.id);
   if (isQueueName(job.queue)) {
     try {
       await queueBroker.remove(job.queue, job.id);

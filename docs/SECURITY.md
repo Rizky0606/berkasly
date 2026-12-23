@@ -33,7 +33,7 @@ Aktor: penyerang anonim di internet, file berbahaya yang diunggah (juga oleh own
 
 ### 2.3 Isolasi proses
 - Worker dan Gotenberg di container terpisah, non-root, `cap_drop: ALL`, `no-new-privileges`, `read_only` + `tmpfs` untuk `/tmp`.
-- Gotenberg: tanpa akses internet keluar bila memungkinkan (jaringan `internal: true`), dan dengan flag yang menonaktifkan fitur tidak dibutuhkan (mis. JavaScript pada rute Chromium untuk HTML).
+- Gotenberg: tanpa akses internet keluar melalui network `renderer` (`internal: true`) yang hanya dipakai worker dan Gotenberg. Untuk HTML, JavaScript Chromium nonaktif; request HTTP(S) ditolak melalui deny-list dan target IP privat/publik ditolak. Pengaturan ini perlu diuji saat runtime dan bukan klaim bahwa seluruh kelas SSRF telah dibuktikan tertutup.
 - Child process: tanpa shell, timeout, batas output, dan kill grup proses saat timeout/cancel.
 - Batas memori/CPU per container. Konversi PDF→DOCX dan PDF→XLSX adalah pekerjaan `heavy` yang memakai semaphore heavy bersama; jangan menjalankan konversi berat di luar worker.
 

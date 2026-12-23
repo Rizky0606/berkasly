@@ -56,6 +56,13 @@ describe('JobWorkspace polling helpers', () => {
     expect(markup).not.toContain(`data-pdf-url="/api/files/${output.id}/preview"`);
   });
 
+  it('uses localized history labels and safe password errors', () => {
+    expect(messages.job.operation('pdf.protect')).toBe(`Operasi: ${messages.history.operations['pdf.protect']}`);
+    expect(messages.job.operation('pdf.unlock')).toBe(`Operasi: ${messages.history.operations['pdf.unlock']}`);
+    expect(messages.errors.INVALID_PASSWORD).toBe('Password PDF salah atau tidak dapat digunakan.');
+    expect(messages.errors.SECRET_UNAVAILABLE).toBe('Password tidak tersedia. Buat pekerjaan baru dan masukkan password kembali.');
+  });
+
   it('recognizes terminal statuses so polling can stop', () => {
     expect(isTerminal('COMPLETED')).toBe(true);
     expect(isTerminal('FAILED')).toBe(true);

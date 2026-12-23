@@ -1,6 +1,7 @@
 import {
   createAdapterRegistry,
   createGotenbergDocToPdfAdapter,
+  createGotenbergHtmlToPdfAdapter,
   createJobQueues,
   createJobWorkers,
   createLogger,
@@ -17,8 +18,12 @@ import {
   createQpdfPdfSplitAdapter,
   createQpdfPdfExtractPagesAdapter,
   createQpdfPdfRotateAdapter,
+  createPdfWatermarkAdapter,
   createQpdfPdfReorderAdapter,
+  pdfProtectAdapter,
+  pdfUnlockAdapter,
   createPopplerPdfToImagesAdapter,
+  createPopplerPdfToTextAdapter,
   createPdfOcrAdapter,
   createPdfToDocxAdapter,
   createPdfToXlsxAdapter,
@@ -35,7 +40,7 @@ import { queueConcurrency, reconcileDatabaseJobs } from './queues.js';
 import { Semaphore } from './semaphore.js';
 import { createRetentionCleanupScheduler } from './cleanup/scheduler.js';
 import { createMetricsScheduler } from './metrics/scheduler.js';
-import { configureSharpRuntime } from './sharp-config.js';
+import { configureSharpRuntime, probeAvifCapability, startAvifCapabilityHeartbeat } from './sharp-config.js';
 
 export const WORKER_PLACEHOLDER = 'worker';
 
@@ -59,60 +64,84 @@ const waitForShutdown = (): Promise<void> =>
 export async function createWorkerRuntime(): Promise<WorkerRuntime> {
   const config = loadConfig();
   configureSharpRuntime(config);
-  const database = createDbClient(config.DATABASE_URL);
-  const queues = createJobQueues(config.REDIS_URL);
-  const logger = createLogger(config);
-  const registry = createAdapterRegistry([
-    noopCopyAdapter,
-    createGotenbergDocToPdfAdapter(config.GOTENBERG_URL),
-    createSharpImageCompressAdapter(),
-    createSharpImageConvertAdapter(),
-    createSharpImageResizeAdapter(),
-    createSharpImageStripMetadataAdapter(),
-    createGhostscriptPdfCompressAdapter(),
-    createGhostscriptPdfTargetSizeAdapter(),
-    createQpdfPdfMergeAdapter(),
-    createQpdfPdfSplitAdapter(),
-    createQpdfPdfExtractPagesAdapter(),
-    createQpdfPdfRotateAdapter(),
-    createQpdfPdfReorderAdapter(),
-    createPopplerPdfToImagesAdapter(),
-    createPdfOcrAdapter(),
-    createPdfToDocxAdapter(),
-    createPdfToXlsxAdapter(),
-    createSharpTargetSizeAdapter(),
-    imageToPdfAdapter,
-    archiveZipCreateAdapter,
-    archiveZipExtractAdapter
-  ]);
-  const storage = new LocalStorageDriver(config.DATA_DIR);
-  const heavySemaphore = new Semaphore(config.HEAVY_SLOTS);
-  const dependencies: ProcessorDependencies = {
-    database,
-    storage,
-    registry,
-    heavySemaphore,
-    logger,
-    config
-  };
-
+  const avifEnabled = await probeAvifCapability(config.AVIF_ENABLED, process.arch);
+  let database: ReturnType<typeof createDbClient> | undefined;
+  let queues: ReturnType<typeof createJobQueues> | undefined;
+  let avifHeartbeat: ReturnType<typeof startAvifCapabilityHeartbeat> | undefined;
+  let startedWorkers: ReturnType<typeof createJobWorkers> | undefined;
+  let cleanupScheduler: ReturnType<typeof createRetentionCleanupScheduler> | undefined;
+  let metricsScheduler: ReturnType<typeof createMetricsScheduler> | undefined;
   try {
-    await reconcileDatabaseJobs(database, queues);
+    database = createDbClient(config.DATABASE_URL);
+    queues = createJobQueues(config.REDIS_URL);
+    const logger = createLogger(config);
+    const activeDatabase = database;
+    const activeQueues = queues;
+    await activeQueues.setAvifCapability(avifEnabled);
+    const heartbeat = startAvifCapabilityHeartbeat(
+      (enabled) => activeQueues.setAvifCapability(enabled),
+      avifEnabled,
+      (error) => logger.warn({ error }, 'Failed to refresh worker AVIF capability')
+    );
+    avifHeartbeat = heartbeat;
+    const registry = createAdapterRegistry([
+      noopCopyAdapter,
+      createGotenbergDocToPdfAdapter(config.GOTENBERG_URL),
+      createGotenbergHtmlToPdfAdapter(config.GOTENBERG_URL),
+      createSharpImageCompressAdapter(),
+      createSharpImageConvertAdapter(undefined, { avifEnabled }),
+      createSharpImageResizeAdapter(),
+      createSharpImageStripMetadataAdapter(),
+      createGhostscriptPdfCompressAdapter(),
+      createGhostscriptPdfTargetSizeAdapter(),
+      createQpdfPdfMergeAdapter(),
+      createQpdfPdfSplitAdapter(),
+      createQpdfPdfExtractPagesAdapter(),
+      createQpdfPdfRotateAdapter(),
+      createPdfWatermarkAdapter(),
+      createQpdfPdfReorderAdapter(),
+      pdfProtectAdapter,
+      pdfUnlockAdapter,
+      createPopplerPdfToImagesAdapter(),
+      createPopplerPdfToTextAdapter(),
+      createPdfOcrAdapter(),
+      createPdfToDocxAdapter(),
+      createPdfToXlsxAdapter(),
+      createSharpTargetSizeAdapter(),
+      imageToPdfAdapter,
+      archiveZipCreateAdapter,
+      archiveZipExtractAdapter
+    ]);
+    const storage = new LocalStorageDriver(config.DATA_DIR);
+    const heavySemaphore = new Semaphore(config.HEAVY_SLOTS);
+    const dependencies: ProcessorDependencies = {
+      database: activeDatabase,
+      storage,
+      registry,
+      heavySemaphore,
+      logger,
+      getSecret: activeQueues.getSecret,
+      config
+    };
+
+    await reconcileDatabaseJobs(activeDatabase, activeQueues);
     const workers = createJobWorkers(
       config.REDIS_URL,
       (data: QueueJobData, signal) => processJob(data, dependencies, signal),
       queueConcurrency(config)
     );
-    const cleanupScheduler = createRetentionCleanupScheduler({
-      database,
+    startedWorkers = workers;
+    const cleanup = createRetentionCleanupScheduler({
+      database: activeDatabase,
       storage,
       workDir: config.WORK_DIR,
       failedArtifactTtlHours: config.FAILED_ARTIFACT_TTL_HOURS,
       logger
     }, config.CLEANUP_INTERVAL_MINUTES);
-    const metricsScheduler = createMetricsScheduler({
-      database,
-      queues,
+    cleanupScheduler = cleanup;
+    const metrics = createMetricsScheduler({
+      database: activeDatabase,
+      queues: activeQueues,
       dataDir: config.DATA_DIR,
       diskAlertPct: config.DISK_ALERT_PCT,
       alertConsecutiveFailures: config.ALERT_CONSECUTIVE_FAILURES,
@@ -120,18 +149,24 @@ export async function createWorkerRuntime(): Promise<WorkerRuntime> {
       webhookToken: config.ALERT_WEBHOOK_TOKEN,
       logger
     }, config.METRICS_INTERVAL_MINUTES);
+    metricsScheduler = metrics;
     return {
       async close() {
+        heartbeat.close();
         await workers.close();
-        await cleanupScheduler.close();
-        await metricsScheduler.close();
-        await queues.close();
-        await database.$disconnect();
+        await cleanup.close();
+        await metrics.close();
+        await activeQueues.close();
+        await activeDatabase.$disconnect();
       }
     };
   } catch (error) {
-    await queues.close().catch(() => undefined);
-    await database.$disconnect().catch(() => undefined);
+    avifHeartbeat?.close();
+    await startedWorkers?.close().catch(() => undefined);
+    await cleanupScheduler?.close().catch(() => undefined);
+    await metricsScheduler?.close().catch(() => undefined);
+    await queues?.close().catch(() => undefined);
+    await database?.$disconnect().catch(() => undefined);
     throw error;
   }
 }

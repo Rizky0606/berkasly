@@ -36,6 +36,7 @@ export interface ToolDefinition {
 
 export interface CatalogCapabilities {
   heifEnabled?: boolean;
+  avifEnabled?: boolean;
 }
 
 const EMPTY_OPTIONS: ToolOptionsSchema = {
@@ -76,8 +77,53 @@ const DOC_TO_PDF_TOOLS = [
     description: 'Ubah file teks UTF-8 menjadi PDF tanpa mengubah file aslinya.',
     accepts: ['text/plain; charset=utf-8'],
     extensions: ['.txt']
+  },
+  {
+    slug: 'odt-to-pdf',
+    category: 'documents',
+    title: 'OpenDocument Text ke PDF',
+    description: 'Ubah dokumen ODT menjadi PDF tanpa mengubah file aslinya.',
+    accepts: ['application/vnd.oasis.opendocument.text'],
+    extensions: ['.odt']
+  },
+  {
+    slug: 'ods-to-pdf',
+    category: 'documents',
+    title: 'OpenDocument Spreadsheet ke PDF',
+    description: 'Ubah spreadsheet ODS menjadi PDF tanpa mengubah file aslinya.',
+    accepts: ['application/vnd.oasis.opendocument.spreadsheet'],
+    extensions: ['.ods']
+  },
+  {
+    slug: 'odp-to-pdf',
+    category: 'documents',
+    title: 'OpenDocument Presentation ke PDF',
+    description: 'Ubah presentasi ODP menjadi PDF tanpa mengubah file aslinya.',
+    accepts: ['application/vnd.oasis.opendocument.presentation'],
+    extensions: ['.odp']
+  },
+  {
+    slug: 'rtf-to-pdf',
+    category: 'documents',
+    title: 'RTF ke PDF',
+    description: 'Ubah dokumen Rich Text Format menjadi PDF tanpa mengubah file aslinya.',
+    accepts: ['application/rtf'],
+    extensions: ['.rtf']
   }
 ] as const;
+
+const HTML_TO_PDF_TOOL: ToolDefinition = {
+  slug: 'html-to-pdf',
+  category: 'documents',
+  title: 'HTML ke PDF',
+  description: 'Ubah satu file HTML menjadi PDF tanpa memuat sumber daya jaringan.',
+  operation: 'html.to_pdf',
+  accepts: ['text/html'],
+  extensions: ['.html', '.htm'],
+  maxFiles: 1,
+  maxUploadMb: 100,
+  options: EMPTY_OPTIONS
+};
 
 const IMAGE_CONVERT_TOOL: ToolDefinition = {
   slug: 'convert-image',
@@ -486,6 +532,30 @@ const PDF_ROTATE_TOOL: ToolDefinition = {
   }
 };
 
+const PDF_WATERMARK_TOOL: ToolDefinition = {
+  slug: 'watermark-pdf',
+  category: 'pdf',
+  title: 'Watermark PDF',
+  description: 'Tambahkan teks watermark pada semua atau halaman tertentu tanpa mengubah file asli.',
+  operation: 'pdf.watermark',
+  accepts: ['application/pdf'],
+  extensions: ['.pdf'],
+  maxFiles: 1,
+  maxUploadMb: 100,
+  options: {
+    type: 'object',
+    properties: {
+      text: { type: 'string', title: 'Teks watermark', description: 'Maksimal 200 karakter; font Helvetica bawaan PDF membatasi karakter ke WinAnsi.', default: 'CONFIDENTIAL' },
+      position: { type: 'string', title: 'Posisi', enum: ['center', 'top-left', 'top-center', 'top-right', 'middle-left', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'], default: 'center' },
+      opacity: { type: 'number', title: 'Opasitas', description: 'Nilai 0–1.', minimum: 0, maximum: 1, default: 0.25 },
+      rotation: { type: 'integer', title: 'Rotasi (derajat)', description: 'Nilai -180 hingga 180.', minimum: -180, maximum: 180, default: 0 },
+      ranges: { type: 'string', title: 'Halaman', description: 'Isi all untuk semua halaman, atau contoh 1,3-4.', default: 'all' }
+    },
+    required: ['text'],
+    additionalProperties: false
+  }
+};
+
 const PDF_REORDER_TOOL: ToolDefinition = {
   slug: 'reorder-pdf',
   category: 'pdf',
@@ -537,6 +607,25 @@ const PDF_TO_DOCX_TOOL: ToolDefinition = {
   options: EMPTY_OPTIONS
 };
 
+const PDF_TO_TXT_TOOL: ToolDefinition = {
+  slug: 'pdf-to-txt',
+  category: 'pdf',
+  title: 'PDF ke teks',
+  description: 'Ekstrak teks dari PDF; dokumen hasil pindai mungkin perlu OCR.',
+  operation: 'pdf.to_txt',
+  accepts: ['application/pdf'],
+  extensions: ['.pdf'],
+  maxFiles: 1,
+  maxUploadMb: 100,
+  options: {
+    type: 'object',
+    properties: {
+      preserveLayout: { type: 'boolean', title: 'Pertahankan tata letak', default: false }
+    },
+    additionalProperties: false
+  }
+};
+
 const PDF_TO_XLSX_TOOL: ToolDefinition = {
   slug: 'pdf-to-xlsx',
   category: 'pdf',
@@ -547,6 +636,24 @@ const PDF_TO_XLSX_TOOL: ToolDefinition = {
   extensions: ['.pdf'],
   maxFiles: 1,
   maxUploadMb: 100,
+  options: EMPTY_OPTIONS
+};
+
+const PDF_PROTECT_TOOL: ToolDefinition = {
+  slug: 'protect-pdf', category: 'pdf', title: 'Lindungi PDF',
+  description: 'Lindungi satu PDF dengan password dan pilih izin penggunaannya.',
+  operation: 'pdf.protect', accepts: ['application/pdf'], extensions: ['.pdf'], maxFiles: 1, maxUploadMb: 100,
+  options: { type: 'object', properties: {
+    allowPrinting: { type: 'boolean', title: 'Izinkan pencetakan', default: true },
+    allowModifications: { type: 'boolean', title: 'Izinkan perubahan', default: true },
+    allowCopying: { type: 'boolean', title: 'Izinkan salin teks dan gambar', default: true }
+  }, additionalProperties: false }
+};
+
+const PDF_UNLOCK_TOOL: ToolDefinition = {
+  slug: 'unlock-pdf', category: 'pdf', title: 'Buka proteksi PDF',
+  description: 'Hapus proteksi password dari satu PDF.',
+  operation: 'pdf.unlock', accepts: ['application/pdf'], extensions: ['.pdf'], maxFiles: 1, maxUploadMb: 100,
   options: EMPTY_OPTIONS
 };
 
@@ -604,6 +711,7 @@ export const TOOL_CATALOG: readonly ToolDefinition[] = [
     maxUploadMb: 100,
     options: EMPTY_OPTIONS
   })),
+  HTML_TO_PDF_TOOL,
   IMAGE_CONVERT_TOOL,
   HEIC_TO_JPG_TOOL,
   HEIC_TO_WEBP_TOOL,
@@ -618,11 +726,15 @@ export const TOOL_CATALOG: readonly ToolDefinition[] = [
   PDF_SPLIT_TOOL,
   PDF_EXTRACT_PAGES_TOOL,
   PDF_ROTATE_TOOL,
+  PDF_WATERMARK_TOOL,
   PDF_REORDER_TOOL,
   PDF_TO_IMAGES_TOOL,
+  PDF_PROTECT_TOOL,
+  PDF_UNLOCK_TOOL,
   PDF_OCR_TOOL,
   PDF_TO_DOCX_TOOL,
   PDF_TO_XLSX_TOOL,
+  PDF_TO_TXT_TOOL,
   ARCHIVE_ZIP_CREATE_TOOL,
   ARCHIVE_ZIP_EXTRACT_TOOL
 ];
@@ -631,10 +743,26 @@ function isVisible(tool: ToolDefinition, capabilities: CatalogCapabilities): boo
   return capabilities.heifEnabled !== false || (tool.slug !== 'heic-to-jpg' && tool.slug !== 'heic-to-webp');
 }
 
+function withCapabilities(tool: ToolDefinition, capabilities: CatalogCapabilities): ToolDefinition {
+  if (tool.slug !== 'convert-image' || capabilities.avifEnabled !== true) return tool;
+  const format = tool.options.properties.format;
+  if (format === undefined) return tool;
+  return {
+    ...tool,
+    accepts: [...tool.accepts, 'image/avif'],
+    extensions: [...tool.extensions, '.avif'],
+    options: {
+      ...tool.options,
+      properties: { ...tool.options.properties, format: { ...format, enum: [...(format.enum ?? []), 'avif'] } }
+    }
+  };
+}
+
 export function getToolBySlug(slug: string, capabilities: CatalogCapabilities = {}): ToolDefinition | undefined {
-  return TOOL_CATALOG.find((tool) => tool.slug === slug && isVisible(tool, capabilities));
+  const tool = TOOL_CATALOG.find((candidate) => candidate.slug === slug && isVisible(candidate, capabilities));
+  return tool === undefined ? undefined : withCapabilities(tool, capabilities);
 }
 
 export function listTools(capabilities: CatalogCapabilities = {}): readonly ToolDefinition[] {
-  return TOOL_CATALOG.filter((tool) => isVisible(tool, capabilities));
+  return TOOL_CATALOG.filter((tool) => isVisible(tool, capabilities)).map((tool) => withCapabilities(tool, capabilities));
 }

@@ -3,13 +3,14 @@ import { basename, join } from 'node:path';
 
 import sharp from 'sharp';
 
-import { AppError, ErrorCode } from '@berkasly/core';
+import { AppError, ErrorCode, hasAvifBrand } from '@berkasly/core';
 import type { AdapterOutputFile } from '@berkasly/core';
 
 const EXPECTED_FORMATS: Readonly<Record<string, string>> = {
   'image/jpeg': 'jpeg',
   'image/png': 'png',
-  'image/webp': 'webp'
+  'image/webp': 'webp',
+  'image/avif': 'heif'
 };
 
 export interface VerifiedImage {
@@ -34,12 +35,21 @@ export async function verifyImage(
   if (expectedFormat === undefined) throw invalidImage();
 
   try {
-    const metadata = await sharp(await readFile(imagePath), {
+    const bytes = await readFile(imagePath);
+    if (expectedMime === 'image/avif' && !hasAvifBrand(bytes)) throw invalidImage();
+    const metadata = await sharp(bytes, {
       failOn: 'error',
       ...(maxImagePixels === undefined ? {} : { limitInputPixels: maxImagePixels })
     }).metadata();
     if (signal?.aborted) {
       throw new AppError(ErrorCode.CANCELLED, 'Pekerjaan dibatalkan.');
+    }
+    if (expectedMime === 'image/avif') {
+      const pixels = await sharp(bytes, {
+        failOn: 'error',
+        limitInputPixels: maxImagePixels
+      }).resize(1, 1, { fit: 'inside' }).raw().toBuffer();
+      if (pixels.byteLength === 0) throw invalidImage();
     }
     if (metadata.format !== expectedFormat
       || metadata.width === undefined

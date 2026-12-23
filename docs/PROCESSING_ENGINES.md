@@ -8,6 +8,7 @@ Angka limit/timeout adalah **titik awal**; ubah berdasarkan benchmark (`tools/be
 | Operasi | Input (MIME terdeteksi) | Output | Engine | Kelas | Timeout |
 |---|---|---|---|---|---:|
 | `doc.to_pdf` | DOCX (M1-01); XLSX/PPTX/TXT (M1-02); ODT/ODS/ODP/RTF (M5) | PDF | Gotenberg (LibreOffice) | heavy | `TIMEOUT_DOC_TO_PDF_S` (120 dtk) |
+| `html.to_pdf` | HTML (tepat 1 file upload, M5-07) | PDF | Gotenberg (Chromium) | heavy | `TIMEOUT_DOC_TO_PDF_S` (120 dtk) |
 | `image.convert` | JPEG, PNG, WEBP (M2-01); HEIC/HEIF (M2-06); AVIF (M5) | JPEG, PNG, WEBP | Sharp; HEIC via libheif CLI | light | 60 dtk |
 | `image.resize` | JPEG, PNG, WEBP (M2-02); HEIC/HEIF (M2-06) | format sama | Sharp | light | 60 dtk |
 | `image.compress` | JPEG, PNG, WEBP | format sama/dipilih | Sharp | light | 60 dtk |
@@ -17,8 +18,10 @@ Angka limit/timeout adalah **titik awal**; ubah berdasarkan benchmark (`tools/be
 | `pdf.merge` | PDF ×2–10 | PDF | QPDF | light | 60 dtk |
 | `pdf.split` | PDF | ZIP berisi PDF ×N | QPDF | light | 60 dtk |
 | `pdf.rotate` | PDF | PDF | QPDF | light | 60 dtk |
+| `pdf.watermark` | PDF | PDF | `pdf-lib@1.17.1` (Helvetica) | light | `TIMEOUT_IMAGE_S` (60 dtk) |
 | `pdf.extract_pages` | PDF | PDF | QPDF | light | 60 dtk |
 | `pdf.reorder` | PDF | PDF | QPDF | light | 30 dtk |
+| `pdf.protect`, `pdf.unlock` (M5-04) | PDF (tepat 1) | PDF | QPDF | light | 60 dtk |
 | `pdf.to_images` | PDF | PNG/JPG ×N (ZIP) | Poppler `pdftoppm` | light | 120 dtk |
 | `pdf.ocr` | PDF | PDF searchable | OCRmyPDF + Tesseract (Bookworm ARM64) | heavy | `TIMEOUT_PDF_OCR_S` (600 dtk) |
 | `pdf.to_docx` | PDF | DOCX | `docx-from-pdf==0.1.8` | heavy | 600 dtk |
@@ -47,9 +50,9 @@ Angka limit/timeout adalah **titik awal**; ubah berdasarkan benchmark (`tools/be
 
 ## 3. Detail per engine
 
-### 3.1 Gotenberg (LibreOffice)
-- Image yang dipakai dipin ke `gotenberg/gotenberg:8.25.0`; daftar ekstensi diverifikasi terhadap dokumentasi resmi Gotenberg 8.x untuk versi tersebut.
-- M1-02 mengaktifkan tepat `.docx`, `.xlsx`, `.pptx`, dan `.txt`; format lain mengikuti milestone pada matriks. Keempatnya diterima oleh route LibreOffice pada Gotenberg 8.25.0.
+### 3.1 Gotenberg (LibreOffice dan Chromium)
+- Image yang dipakai dipin ke `gotenberg/gotenberg:9.16.0`; Compose membangun image `berkasly-gotenberg:9.16.0-fonts`.
+- M1-02 mengaktifkan `.docx`, `.xlsx`, `.pptx`, dan `.txt`; M5-06 menambah `.odt`, `.ods`, `.odp`, dan `.rtf` melalui route LibreOffice yang sama. Ekstensi diperiksa terhadap dukungan Gotenberg dan diterima adapter berdasarkan MIME hasil deteksi magic bytes; runtime konversi tetap perlu diverifikasi di Docker/ARM64.
 - Endpoint: `POST /forms/libreoffice/convert` dengan multipart field `files` dan nama file asli sebagai filename.
 - Client memakai timeout request 120 detik secara default, maksimal dua attempt total; retry hanya network error dan HTTP 408, 429, 502, 503, atau 504. Queue worker memakai kelas resource `heavy` dan semaphore `HEAVY_SLOTS`.
 - Response PDF diverifikasi worker dengan magic bytes, `qpdf --check`, dan `qpdf --show-npages`; jumlah halaman harus bilangan positif dan tidak boleh melebihi `MAX_PDF_PAGES`.
@@ -57,8 +60,10 @@ Angka limit/timeout adalah **titik awal**; ubah berdasarkan benchmark (`tools/be
 - Kegagalan qpdf, output kosong/non-regular, jumlah halaman tidak valid, atau thumbnail yang gagal dibuat dipetakan ke `OUTPUT_INVALID`; jumlah halaman di atas `MAX_PDF_PAGES` dipetakan ke `TOO_MANY_PAGES`. `ENGINE_UNAVAILABLE`, timeout, dan pembatalan tetap dipertahankan; job tidak pernah dipersist sebagian dan workDir dibersihkan di `finally`.
 - Pemetaan error aman: HTTP 400/422 → `CORRUPT_FILE`, indikasi password/enkripsi dari response → `PASSWORD_PROTECTED`, engine tidak tersedia setelah retry → `ENGINE_UNAVAILABLE`, timeout → `TIMEOUT`.
 - Endpoint: `POST /forms/libreoffice/convert` (multipart), 1 request pada satu waktu (semaphore heavy).
-- Dukungan format diverifikasi dari tabel supported extensions Gotenberg 8.x: Word processing `.txt`, spreadsheets `.xlsx`, presentations `.pptx`; runtime direct conversion tetap perlu dijalankan di Docker/ARM64 deployment karena Docker tidak tersedia pada lingkungan pengembangan ini.
-- TXT memakai route LibreOffice langsung. Fallback Chromium HTML tidak diaktifkan karena versi pinned menerima `.txt`; JavaScript Chromium tetap nonaktif sebagai hardening Compose.
+- Format LibreOffice yang digunakan: Word processing `.txt`, `.odt`, `.rtf`; spreadsheets `.xlsx`, `.ods`; presentations `.pptx`, `.odp`. Runtime direct conversion tetap perlu dijalankan di Docker/ARM64 deployment.
+- TXT memakai route LibreOffice langsung. HTML tidak masuk ke `doc.to_pdf`; ia memakai operasi terpisah `html.to_pdf`, satu file upload dengan MIME `text/html`, tanpa URL atau opsi, dan endpoint `POST /forms/chromium/convert/html` dengan multipart `files` bernama tetap `index.html`.
+- `html.to_pdf` memakai kelas `heavy` dan timeout `TIMEOUT_DOC_TO_PDF_S` (120 detik). Adapter hanya menerima tepat satu file HTML, membatasi request satu kali tanpa retry, dan menghasilkan PDF baru. Worker memverifikasi format/struktur PDF dan membuat preview privat lewat pipeline PDF umum; workDir dibersihkan pada semua jalur.
+- Compose menonaktifkan JavaScript Chromium, menolak request `http://`/`https://` melalui deny-list sambil mempertahankan aturan bawaan `file:`, menolak IP privat dan publik, dan menempatkan Gotenberg pada network internal `renderer` yang hanya dipakai worker dan Gotenberg. Web tidak bergabung ke network itu. Konfigurasi ini belum menjadi bukti runtime bahwa request metadata/cloud diblokir; smoke test terisolasi di Docker/ARM64 masih diperlukan.
 - Image `infra/docker/gotenberg.Dockerfile` menyediakan `fonts-crosextra-carlito`, `fonts-liberation`/`fonts-liberation2`, dan `fonts-dejavu` di container LibreOffice. Compose memasang volume read-only `custom-fonts` ke `/usr/local/share/fonts/custom`; fontconfig memindai direktori itu saat startup dengan cache sementara di `/tmp/fontconfig`. Fixture TXT menguji Unicode/emoji dan baris panjang; LibreOffice melakukan wrapping sesuai layout halaman.
 - Calibri, Arial, dan Times New Roman tidak didistribusikan ke repository karena lisensi Microsoft. `tools/bench/generate-docx.mjs` membuat DOCX uji yang mendeklarasikan ketiga keluarga tersebut. Verifikasi output menerima nama font sumber atau pengganti metrik-kompatibel (`Carlito`, `Liberation Sans`, `Liberation Serif`) melalui `tools/bench/verify-fonts.mjs`.
 - Benchmark DOCX 1, 10, dan 50 halaman dijalankan dengan `pnpm bench:docx`; hasil aktual disimpan di `docs/bench/<tanggal>.md`. Skrip gagal jika Gotenberg tidak tersedia dan tidak membuat angka palsu; peak RSS container disampling dengan `docker stats` bila container terdeteksi.
@@ -67,6 +72,7 @@ Angka limit/timeout adalah **titik awal**; ubah berdasarkan benchmark (`tools/be
 - LibreOffice tidak menjamin layout identik dengan Microsoft Office; print area/orientasi dan font tetap dapat mengubah pagination.
 
 ### 3.2 Sharp / libvips
+- AVIF baca/tulis dinonaktifkan secara default (`AVIF_ENABLED=false`). Worker hanya mengaktifkannya pada ARM64 setelah probe Sharp berhasil meng-encode AVIF dengan brand `avif`/`avis` dan mendekode kembali piksel; hasil capability disimpan di Redis dengan TTL 60 detik dan UI/API menutup akses bila status hilang atau Redis gagal. Probe harus dijalankan pada image worker ARM64 produksi sebelum AVIF diaktifkan.
 - `sharp(input, { limitInputPixels, failOn: 'error' })`; pipeline `.rotate()` (terapkan EXIF orientation) sebelum resize/strip.
 - M2-01 menerima JPEG, PNG, dan WEBP berdasarkan magic bytes. GIF (termasuk GIF animasi) terdeteksi tetapi ditolak dengan `UNSUPPORTED_TYPE`; sistem tidak mengambil frame pertama. `image.strip_metadata` menerima GIF untuk pass-through byte-identik dengan warning `METADATA_NOT_REMOVED`, mempertahankan seluruh animasi.
 - M2-02 menerima JPEG, PNG, dan WEBP berdasarkan magic bytes. HEIC/HEIF tetap ditunda ke M2-06 karena memerlukan `heif-convert`; GIF tidak termasuk allowlist resize. `image.strip_metadata` menerima HEIC sebagai pass-through byte-identik dengan warning `METADATA_NOT_REMOVED`; file tidak dikonversi dan tetap mengikuti batasan M2-06.
@@ -112,12 +118,17 @@ gs -sDEVICE=pdfwrite -dCompatibilityLevel=1.4 -dPDFSETTINGS=<preset>
 - Reorder: `qpdf in.pdf --pages . 3,1,2,4-z -- out.pdf`; aplikasi menerima subset halaman unik dan menjalankan QPDF kedua untuk rotasi per halaman (`--rotate=+90:2`).
 - Halaman: `qpdf --show-npages in.pdf`; validasi: `qpdf --check in.pdf`.
 - Validasi rentang halaman di sisi aplikasi sebelum memanggil QPDF (angka positif, ≤ jumlah halaman, tidak ada karakter lain).
+- **M5-04 `pdf.protect` / `pdf.unlock`**: masing-masing menerima tepat satu PDF; keduanya memakai kelas `light`, batas `MAX_PDF_PAGES` (500), dan timeout 60 detik. Protect memakai enkripsi AES-256, password pengguna, serta tiga izin boolean: cetak, modifikasi, dan ekstraksi teks/grafik (default semua diizinkan). Izin PDF bersifat advisory untuk pembaca yang patuh, bukan DRM; AES-256 dapat tidak didukung pembaca PDF lama. Unlock hanya berhasil dengan password yang benar. Kedua operasi menghasilkan file baru dan tidak menimpa input.
+- **M5-05 `pdf.watermark`**: menerima satu PDF, teks maksimal 200 karakter, posisi preset dan orientasi yang mengikuti rotasi halaman PDF, opasitas 0–1, rotasi integer −180…180 derajat, serta rentang halaman `all` atau sintaks `1,3-4` tanpa rentang tumpang tindih. Menggunakan `pdf-lib@1.17.1` dan font standar Helvetica (WinAnsi); karakter di luar cakupan font ditolak. Batas mengikuti `MAX_UPLOAD_MB`, `MAX_PDF_PAGES` (500), dan watchdog kelas `light` (`TIMEOUT_IMAGE_S`, 60 detik). Halaman dan ukuran hasil diverifikasi ulang oleh worker dengan QPDF; jumlah halaman harus sama, lalu preview privat halaman pertama dibuat oleh pipeline worker. Output UUID baru; sumber tidak ditimpa. ARM64 benchmark belum dijalankan karena Docker dan SSH ke VPS tidak tersedia di lingkungan implementasi; lihat `docs/bench/2026-12-23-watermark.md`.
+- Password hanya dikirim sebagai secret transient terpisah dari opsi job: disimpan di Redis dengan TTL 24 jam dan dikonsumsi worker sekali melalui `GETDEL`; secret hilang/kedaluwarsa berarti gagal tertutup. Password tidak boleh masuk PostgreSQL, respons API, payload BullMQ, argv, atau log. File password dan konfigurasi job-JSON QPDF berada sementara di workDir job dengan mode `0600`; password owner protect dibuat acak per proses dan tidak dipersist. Secret key dihapus saat pembatalan/penghapusan jika jalur layanan tersedia; TTL membatasi secret yang tertinggal.
+- Verifikasi menjaga jumlah halaman sumber, memeriksa PDF output dengan QPDF (protect diverifikasi memakai password transient), dan membuat thumbnail melalui alur preview yang ada. Untuk preview protect, salinan terdekripsi sementara dibuat hanya di workDir untuk render dan tidak dipersist; yang disimpan hanya PDF terenkripsi dan thumbnail. File sementara dibersihkan bersama workDir pada akhir job. Kesalahan autentikasi dipetakan aman sebagai password tidak valid; diagnostik mentah QPDF tidak dikembalikan atau dicatat.
 
 ### 3.5 Poppler
 - `pdftoppm -r <dpi> -png|-jpeg [-f N -l M] in.pdf prefix` (dpi 72–300, default 150); `pdf.to_images` mengemas halaman terpilih berurutan ke ZIP, mempertahankan JPG sebagai `.jpg`, dan mempersist preview setiap halaman.
 - `pdf.to_images` membatasi total piksel dan estimasi ukuran raster sebelum render; timeout Poppler 60 detik per halaman.
 - `pdfinfo` untuk metadata (halaman, ukuran, terenkripsi).
 - Thumbnail preview server-side: `pdftoppm -r 60 -f 1 -l 1 -png`; hanya halaman pertama yang dirender, dan hasilnya dipersist sebagai file privat role `PREVIEW`.
+- **`pdf.to_txt` (M5-08)**: menerima tepat satu PDF; QPDF memeriksa struktur dan jumlah halaman sebelum Poppler `pdftotext` mengekstrak UTF-8 ke file TXT baru. Opsi ketat `preserveLayout` (default `false`) menambahkan `-layout` bila diaktifkan. Output wajib file reguler, valid UTF-8, non-empty (hasil kosong dinormalisasi menjadi satu newline agar dapat diverifikasi), dan dibatasi oleh `MAX_UPLOAD_MB`; batas halaman `MAX_PDF_PAGES`, timeout kelas `light` memakai `TIMEOUT_PDF_TO_IMAGES_S`. Nama output hanya basename yang telah disanitasi, input tidak ditimpa, dan output parsial dihapus bila proses gagal. Sampel awal teks hingga 64 KiB yang berisi kurang dari 20 Unicode huruf/angka per `min(3, pageCount)` mempersist warning aman `OCR_SUGGESTED`; heuristic ini dapat meminta OCR pada PDF teks yang memang singkat dan tidak membuktikan dokumen adalah scan. OCR tidak dijalankan otomatis. Tes unit adapter/processor tidak membuktikan Docker, ARM64, atau runtime Poppler pada image deployment.
 
 ### 3.6 OCRmyPDF + Tesseract
 - `pdf.ocr` menerima satu PDF dan bahasa `ind`, `eng`, atau `ind+eng` (default). Bahasa dan input tervalidasi sebelum engine lokal dipanggil; engine dijalankan lewat `safeExec` memakai argv tanpa shell, worker serial `--jobs 1`, OCRmyPDF `--skip-text` menjaga halaman yang telah memiliki teks, dan `--skip-big 50` menghindari halaman di atas 50 megapiksel.

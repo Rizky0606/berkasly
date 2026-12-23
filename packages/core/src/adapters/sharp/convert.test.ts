@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import sharp from 'sharp';
 import { AppError, createLogger, ErrorCode, type AdapterContext } from '../../index.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createSharpImageConvertAdapter, type ImageConvertExecutor } from './convert.js';
+import { createSharpImageConvertAdapter, probeSharpAvifCodec, type ImageConvertExecutor } from './convert.js';
 import type { ImageConvertOptions } from '../../contracts/operations/image-convert.js';
 
 const roots: string[] = [];
@@ -112,6 +112,28 @@ describe('sharp image conversion adapter', () => {
       expect(metadata.width).toBe(2);
       expect(metadata.height).toBe(3);
     }
+  });
+
+  it('probes AVIF by encoding a branded file and decoding its pixels', async () => {
+    expect(await probeSharpAvifCodec()).toBe(true);
+  });
+
+  it('keeps AVIF conversion disabled by default and round-trips only when enabled', async () => {
+    const input = await fixture();
+    const bytes = await sharp(input.inputPath).avif().toBuffer();
+    const avifInput = join(input.root, 'input.avif');
+    await writeFile(avifInput, bytes);
+    const disabled = createSharpImageConvertAdapter();
+    expect(disabled.canHandle([{ mime: 'image/avif', sizeBytes: bytes.byteLength }])).toBe(false);
+    await expect(disabled.run(context(input.workDir, avifInput, 'image/avif', { format: 'webp' })))
+      .rejects.toMatchObject({ code: ErrorCode.TYPE_MISMATCH });
+    await expect(disabled.run(context(input.workDir, input.inputPath, PNG_MIME, { format: 'avif' })))
+      .rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_TYPE });
+    const adapter = createSharpImageConvertAdapter(undefined, { avifEnabled: true });
+    expect(adapter.canHandle([{ mime: 'image/avif', sizeBytes: bytes.byteLength }])).toBe(true);
+    const result = await adapter.run(context(input.workDir, avifInput, 'image/avif', { format: 'avif' }, undefined, 1_000_000, 'input.avif'));
+    expect(result.outputs[0]).toMatchObject({ mime: 'image/avif', suggestedName: 'input.avif' });
+    expect((await sharp(result.outputs[0]?.path ?? '').metadata()).width).toBe(2);
   });
 
   it('maps corrupt image input to CORRUPT_FILE', async () => {

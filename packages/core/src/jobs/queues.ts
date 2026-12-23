@@ -1,4 +1,5 @@
 import { Queue, Worker } from 'bullmq';
+import { Redis } from 'ioredis';
 
 import { AppError, ErrorCode } from '../errors.js';
 
@@ -27,6 +28,11 @@ export interface JobQueueBroker {
   enqueue(queue: QueueName, data: QueueJobData): Promise<void>;
   remove(queue: QueueName, jobId: string): Promise<void>;
   has(queue: QueueName, jobId: string): Promise<boolean>;
+  setSecret(jobId: string, secret: string): Promise<void>;
+  getSecret(jobId: string): Promise<string | null>;
+  setAvifCapability(enabled: boolean): Promise<void>;
+  getAvifCapability(): Promise<boolean>;
+  deleteSecret(jobId: string): Promise<void>;
   counts(): Promise<Record<QueueName, QueueCounts>>;
   close(): Promise<void>;
 }
@@ -71,8 +77,14 @@ export function createJobWorkers(
   };
 }
 
+const SECRET_TTL_SECONDS = 24 * 60 * 60;
+const SECRET_KEY_PREFIX = 'berkasly:job-secret:';
+const AVIF_CAPABILITY_KEY = 'berkasly:worker-capabilities:avif';
+const AVIF_CAPABILITY_TTL_SECONDS = 60;
+
 export function createJobQueues(redisUrl: string): JobQueues {
   const connection = { url: redisUrl, maxRetriesPerRequest: null };
+  const secrets = new Redis(redisUrl, { maxRetriesPerRequest: null });
   const heavy = new Queue<QueueJobData, void, string>('heavy', { connection });
   const light = new Queue<QueueJobData, void, string>('light', { connection });
   const queues: Record<QueueName, JobQueue> = { heavy, light };
@@ -96,6 +108,41 @@ export function createJobQueues(redisUrl: string): JobQueues {
     async has(name, jobId) {
       return (await queues[name].getJob(jobId)) !== undefined;
     },
+    async setSecret(jobId, secret) {
+      try {
+        await secrets.set(`${SECRET_KEY_PREFIX}${jobId}`, secret, 'EX', SECRET_TTL_SECONDS);
+      } catch (cause) {
+        throw new AppError(ErrorCode.ENGINE_UNAVAILABLE, 'Penyimpanan sementara kata sandi tidak tersedia.', { cause });
+      }
+    },
+    async getSecret(jobId) {
+      try {
+        return await secrets.getdel(`${SECRET_KEY_PREFIX}${jobId}`);
+      } catch (cause) {
+        throw new AppError(ErrorCode.ENGINE_UNAVAILABLE, 'Penyimpanan sementara kata sandi tidak tersedia.', { cause });
+      }
+    },
+    async setAvifCapability(enabled) {
+      try {
+        await secrets.set(AVIF_CAPABILITY_KEY, enabled ? 'true' : 'false', 'EX', AVIF_CAPABILITY_TTL_SECONDS);
+      } catch (cause) {
+        throw new AppError(ErrorCode.ENGINE_UNAVAILABLE, 'Status kemampuan worker tidak dapat disimpan.', { cause });
+      }
+    },
+    async getAvifCapability() {
+      try {
+        return (await secrets.get(AVIF_CAPABILITY_KEY)) === 'true';
+      } catch (cause) {
+        throw new AppError(ErrorCode.ENGINE_UNAVAILABLE, 'Status kemampuan worker tidak dapat dibaca.', { cause });
+      }
+    },
+    async deleteSecret(jobId) {
+      try {
+        await secrets.del(`${SECRET_KEY_PREFIX}${jobId}`);
+      } catch (cause) {
+        throw new AppError(ErrorCode.ENGINE_UNAVAILABLE, 'Penyimpanan sementara kata sandi tidak tersedia.', { cause });
+      }
+    },
     async counts() {
       const [heavyCounts, lightCounts] = await Promise.all([heavy.getJobCounts(), light.getJobCounts()]);
       const pick = (counts: { waiting?: number; active?: number; failed?: number }): QueueCounts => ({
@@ -109,7 +156,7 @@ export function createJobQueues(redisUrl: string): JobQueues {
       await Promise.all([heavy.getJobCounts(), light.getJobCounts()]);
     },
     async close() {
-      await Promise.all([heavy.close(), light.close()]);
+      await Promise.all([heavy.close(), light.close(), secrets.quit()]);
     }
   };
 }

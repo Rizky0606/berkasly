@@ -3,7 +3,7 @@
 # Keep the conversion engine aligned with the pinned production image. The
 # explicit packages make the font contract visible even when the upstream
 # image changes its default font bundle.
-FROM gotenberg/gotenberg:8.25.0
+FROM gotenberg/gotenberg:9.16.0
 
 USER root
 

@@ -10,7 +10,11 @@ const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingm
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 const TXT_MIME = 'text/plain; charset=utf-8';
-const SUPPORTED_INPUT_MIMES = new Set([DOCX_MIME, XLSX_MIME, PPTX_MIME, TXT_MIME]);
+const ODT_MIME = 'application/vnd.oasis.opendocument.text';
+const ODS_MIME = 'application/vnd.oasis.opendocument.spreadsheet';
+const ODP_MIME = 'application/vnd.oasis.opendocument.presentation';
+const RTF_MIME = 'application/rtf';
+const SUPPORTED_INPUT_MIMES = new Set([DOCX_MIME, XLSX_MIME, PPTX_MIME, TXT_MIME, ODT_MIME, ODS_MIME, ODP_MIME, RTF_MIME]);
 const PDF_MIME = 'application/pdf';
 const MAX_ATTEMPTS = 2;
 const RETRYABLE_STATUS = new Set([408, 429, 502, 503, 504]);
@@ -37,6 +41,8 @@ function safeError(code: ErrorCode): AppError {
     [ErrorCode.ENGINE_FAILED]: 'Engine gagal memproses file.',
     [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
     [ErrorCode.PASSWORD_PROTECTED]: 'File terlindungi kata sandi.',
+    [ErrorCode.INVALID_PASSWORD]: 'Kata sandi PDF tidak benar.',
+    [ErrorCode.SECRET_UNAVAILABLE]: 'Kata sandi tidak tersedia untuk job ini.',
     [ErrorCode.UNSUPPORTED_TYPE]: 'Operasi atau format file tidak didukung.',
     [ErrorCode.TYPE_MISMATCH]: 'Format file tidak cocok dengan operasi yang dipilih.',
     [ErrorCode.FILE_TOO_LARGE]: 'Ukuran file melebihi batas yang diizinkan.',
@@ -66,7 +72,7 @@ function retryableNetworkError(error: unknown): boolean {
 
 function outputName(originalName: string): string {
   const safeName = basename(originalName.replace(/\\/gu, '/')).replace(/[\u0000-\u001f\u007f\\/]/gu, '').trim();
-  const stem = safeName.replace(/\.(?:docx|xlsx|pptx|txt)$/iu, '').trim();
+  const stem = safeName.replace(/\.(?:docx|xlsx|pptx|txt|odt|ods|odp|rtf)$/iu, '').trim();
   return `${stem.length > 0 ? Array.from(stem).slice(0, 240).join('') : 'document'}.pdf`;
 }
 
@@ -74,6 +80,10 @@ function documentLabel(mime: string): string {
   if (mime === XLSX_MIME) return 'XLSX';
   if (mime === PPTX_MIME) return 'PPTX';
   if (mime === TXT_MIME) return 'TXT';
+  if (mime === ODT_MIME) return 'ODT';
+  if (mime === ODS_MIME) return 'ODS';
+  if (mime === ODP_MIME) return 'ODP';
+  if (mime === RTF_MIME) return 'RTF';
   return 'DOCX';
 }
 

@@ -49,6 +49,8 @@ export interface AdapterContext<TOptions> {
   workDir: string;
   inputs: AdapterInputFile[];
   options: TOptions;
+  /** Transient job secret; never persisted with options or queue data. */
+  secret?: string;
   signal: AbortSignal;
   limits: ProcessingLimits;
   logger: Logger;

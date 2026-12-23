@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { deflateRawSync } from 'node:zlib';
 
 import { describe, expect, it } from 'vitest';
@@ -5,15 +6,15 @@ import { describe, expect, it } from 'vitest';
 import { ErrorCode } from '../errors.js';
 import { assertAllowedFile } from './allowlist.js';
 import { inspectFile } from './inspect.js';
-import { detectMagicBytes, FileType } from './magic.js';
+import { detectMagicBytes, detectMagicBytesFromParts, FileType, MAX_MAGIC_SCAN_BYTES } from './magic.js';
 
-function localZipEntry(name: string, data: Uint8Array): Buffer {
+function localZipEntry(name: string, data: Uint8Array, compressionMethod: 0 | 8 = 8): Buffer {
   const nameBytes = Buffer.from(name, 'utf8');
-  const compressed = deflateRawSync(data);
+  const compressed = compressionMethod === 0 ? Buffer.from(data) : deflateRawSync(data);
   const local = Buffer.alloc(30 + nameBytes.length + compressed.length);
   local.writeUInt32LE(0x04034b50, 0);
   local.writeUInt16LE(20, 4);
-  local.writeUInt16LE(8, 6);
+  local.writeUInt16LE(compressionMethod, 6);
   local.writeUInt32LE(0, 14);
   local.writeUInt32LE(compressed.byteLength, 18);
   local.writeUInt32LE(data.byteLength, 22);
@@ -25,7 +26,7 @@ function localZipEntry(name: string, data: Uint8Array): Buffer {
   central.writeUInt32LE(0x02014b50, 0);
   central.writeUInt16LE(20, 4);
   central.writeUInt16LE(20, 6);
-  central.writeUInt16LE(8, 10);
+  central.writeUInt16LE(compressionMethod, 10);
   central.writeUInt32LE(compressed.byteLength, 20);
   central.writeUInt32LE(data.byteLength, 24);
   central.writeUInt16LE(nameBytes.byteLength, 28);
@@ -55,13 +56,54 @@ describe('detectMagicBytes', () => {
     ['WEBP', Buffer.from('RIFFxxxxWEBPVP8 '), FileType.WEBP, 'image/webp'],
     ['GIF', Buffer.from('GIF89a\x01\x00\x01\x00\x80\x00\x00'), FileType.GIF, 'image/gif'],
     ['HEIF', Buffer.from('....ftypheic....'), FileType.HEIF, 'image/heif'],
+    ['AVIF', Buffer.from('....ftypavif....mif1avif'), FileType.AVIF, 'image/avif'],
+    ['ODT', localZipEntry('mimetype', Buffer.from('application/vnd.oasis.opendocument.text'), 0), FileType.ODT, 'application/vnd.oasis.opendocument.text'],
+    ['ODS', localZipEntry('mimetype', Buffer.from('application/vnd.oasis.opendocument.spreadsheet'), 0), FileType.ODS, 'application/vnd.oasis.opendocument.spreadsheet'],
+    ['ODP', localZipEntry('mimetype', Buffer.from('application/vnd.oasis.opendocument.presentation'), 0), FileType.ODP, 'application/vnd.oasis.opendocument.presentation'],
+    ['RTF', Buffer.from('{\\rtf1\\ansi Hello}'), FileType.RTF, 'application/rtf'],
     ['ZIP', localZipEntry('data.txt', Buffer.from('content')), FileType.ZIP, 'application/zip'],
     ['DOCX', officeFixture('wordprocessingml.document'), FileType.DOCX, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
     ['XLSX', officeFixture('spreadsheetml.sheet'), FileType.XLSX, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
     ['PPTX', officeFixture('presentationml.presentation'), FileType.PPTX, 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
+    ['HTML', Buffer.from('\uFEFF  <!doctype html><html><body>Dokumen</body></html>', 'utf8'), FileType.HTML, 'text/html'],
     ['TXT', Buffer.from('Halo, dunia 🌏\n', 'utf8'), FileType.TXT, 'text/plain; charset=utf-8']
   ])('detects %s from bytes', (_name, bytes, type, mime) => {
     expect(detectMagicBytes(bytes)).toMatchObject({ type, mime });
+  });
+
+  it('recognizes an uploaded HTML document that references metadata without treating plain text as HTML', async () => {
+    const fixture = await readFile(new URL('../../../../tests/fixtures/html-to-pdf-metadata.html', import.meta.url));
+
+    expect(detectMagicBytes(fixture)).toMatchObject({ type: FileType.HTML, mime: 'text/html', extension: 'html' });
+    expect(detectMagicBytes(Buffer.from('This is ordinary text with <b>inline markup</b>.', 'utf8')).type).toBe(FileType.TXT);
+  });
+
+  it('detects an ODT when its central directory is beyond the bounded prefix', () => {
+    const archive = localZipEntry('mimetype', Buffer.from('application/vnd.oasis.opendocument.text'), 0);
+    const localEnd = 30 + Buffer.byteLength('mimetype') + Buffer.byteLength('application/vnd.oasis.opendocument.text');
+    const centralAndEnd = Buffer.from(archive.subarray(localEnd));
+    const padding = Buffer.alloc(MAX_MAGIC_SCAN_BYTES + 8);
+    const centralOffset = localEnd + padding.byteLength;
+    centralAndEnd.writeUInt32LE(centralOffset, centralAndEnd.byteLength - 6);
+    const largeArchive = Buffer.concat([archive.subarray(0, localEnd), padding, centralAndEnd]);
+
+    expect(detectMagicBytesFromParts(
+      largeArchive.subarray(0, MAX_MAGIC_SCAN_BYTES),
+      largeArchive.subarray(-MAX_MAGIC_SCAN_BYTES),
+      largeArchive.byteLength
+    )).toMatchObject({ type: FileType.ODT, mime: 'application/vnd.oasis.opendocument.text' });
+  });
+
+  it('does not treat text inside a compatible-brand payload as an AVIF brand', () => {
+    expect(detectMagicBytes(Buffer.from('....ftypmif1....xxavifxx', 'ascii')).mime).not.toBe('image/avif');
+  });
+
+  it('does not identify ODF when local and central ZIP metadata disagree', () => {
+    const bytes = localZipEntry('mimetype', Buffer.from('application/vnd.oasis.opendocument.text'), 0);
+    const centralDirectoryOffset = bytes.readUInt32LE(bytes.byteLength - 6);
+    bytes.writeUInt16LE(8, centralDirectoryOffset + 10);
+
+    expect(detectMagicBytes(bytes).type).toBe(FileType.ZIP);
   });
 
   it('does not trust a misleading .pdf extension on an executable fixture', () => {
@@ -77,9 +119,18 @@ describe('detectMagicBytes', () => {
 });
 
 describe('inspectFile and operation allowlists', () => {
+  it('allows HTML only in the HTML-to-PDF and ZIP-create operations', () => {
+    const html = detectMagicBytes(Buffer.from('<!doctype html><html><body>Halaman</body></html>', 'utf8'));
+
+    expect(() => assertAllowedFile('html.to_pdf', html)).not.toThrow();
+    expect(() => assertAllowedFile('doc.to_pdf', html)).toThrowError(expect.objectContaining({ code: ErrorCode.TYPE_MISMATCH }));
+    expect(() => assertAllowedFile('archive.zip_create', html)).not.toThrow();
+  });
+
   it('rejects a detected type that does not match the operation', () => {
     const jpeg = detectMagicBytes(Buffer.from([0xff, 0xd8, 0xff]));
 
+    expect(() => assertAllowedFile('pdf.to_txt', jpeg)).toThrowError(expect.objectContaining({ code: ErrorCode.TYPE_MISMATCH }));
     expect(() => assertAllowedFile('pdf.compress', jpeg)).toThrowError(expect.objectContaining({
       code: ErrorCode.TYPE_MISMATCH,
       message: 'Format file tidak cocok dengan operasi yang dipilih.'
@@ -100,6 +151,20 @@ describe('inspectFile and operation allowlists', () => {
 
   it('maps supported input formats to the documented operation allowlists', () => {
     expect(() => assertAllowedFile('doc.to_pdf', detectMagicBytes(Buffer.from('plain text')))).not.toThrow();
+    for (const mime of [
+      'application/vnd.oasis.opendocument.text',
+      'application/vnd.oasis.opendocument.spreadsheet',
+      'application/vnd.oasis.opendocument.presentation',
+      'application/rtf'
+    ]) {
+      const type = detectMagicBytes(mime === 'application/rtf'
+        ? Buffer.from('{\\rtf1}')
+        : localZipEntry('mimetype', Buffer.from(mime), 0));
+      expect(() => assertAllowedFile('doc.to_pdf', type)).not.toThrow();
+    }
+    const avif = detectMagicBytes(Buffer.from('....ftypavif....mif1avif'));
+    expect(() => assertAllowedFile('image.convert', avif)).not.toThrow();
+    expect(() => assertAllowedFile('image.resize', avif)).toThrowError(expect.objectContaining({ code: ErrorCode.TYPE_MISMATCH }));
     expect(() => assertAllowedFile('image.compress', detectMagicBytes(Buffer.from('RIFFxxxxWEBPVP8 ')))).not.toThrow();
     expect(() => assertAllowedFile('archive.zip_extract', detectMagicBytes(localZipEntry('data.txt', Buffer.from('x'))))).not.toThrow();
     expect(() => assertAllowedFile('image.to_pdf', detectMagicBytes(Buffer.from('....ftypheic....'))))

@@ -114,6 +114,7 @@ describe('createMetricsScheduler', () => {
       ]),
       logger,
       webhookUrl: 'http://relay/alert',
+      diskAlertPct: 101,
       now: () => now,
       postWebhook: vi.fn(async () => undefined)
     };

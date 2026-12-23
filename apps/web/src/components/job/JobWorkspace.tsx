@@ -86,6 +86,8 @@ function progressStatus(file: FileDto, job: JobDto): 'processing' | 'completed' 
 
 function suggestionFor(code: string | undefined): string {
   if (code === 'PASSWORD_PROTECTED') return jobMessages.suggestions.password;
+  if (code === 'INVALID_PASSWORD') return jobMessages.suggestions.invalidPassword;
+  if (code === 'SECRET_UNAVAILABLE') return jobMessages.suggestions.newPasswordJob;
   if (code === 'FILE_TOO_LARGE' || code === 'TOO_MANY_PAGES') return jobMessages.suggestions.smaller;
   if (code === 'ENGINE_UNAVAILABLE' || code === 'TIMEOUT') return jobMessages.suggestions.retryLater;
   return jobMessages.suggestions.generic;
@@ -258,7 +260,7 @@ export default function JobWorkspace({ jobId }: Readonly<{ jobId: string }>) {
   const statusLabel = STATUS_LABELS[job.status] ?? job.status;
   const stageLabel = job.stage === null ? null : STAGE_LABELS[job.stage] ?? job.stage;
   const canCancel = job.status === 'QUEUED' || job.status === 'RUNNING';
-  const canRetry = job.status === 'FAILED' || job.status === 'CANCELLED';
+  const canRetry = (job.status === 'FAILED' || job.status === 'CANCELLED') && job.operation !== 'pdf.protect' && job.operation !== 'pdf.unlock';
   const terminal = isTerminal(job.status);
   const pdfOutput = job.outputs.find((file) => file.mime === 'application/pdf');
   const imageOutput = job.outputs.find((file) => file.mime.startsWith('image/'));

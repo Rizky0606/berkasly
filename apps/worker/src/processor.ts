@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { mkdir, rm, stat } from 'node:fs/promises';
+import { mkdir, rm, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 
@@ -9,7 +9,7 @@ import {
   MAX_MAGIC_SCAN_BYTES,
   createStorageKey,
   detectMagicBytes,
-  detectMagicPrefix,
+  detectMagicBytesFromParts,
   toAppError,
   type Adapter,
   type AdapterInputFile,
@@ -24,7 +24,7 @@ import {
 import { FileRole, JobStatus, type Prisma, type PrismaClient } from '@berkasly/db';
 
 import { Semaphore } from './semaphore.js';
-import { createPdfThumbnail } from './verify/pdf.js';
+import { createPdfThumbnail, verifyPdf } from './verify/pdf.js';
 import { createImageThumbnail } from './verify/image.js';
 import { MAX_OFFICE_OUTPUT_BYTES, verifyOutput, type VerifiedOutput } from './verify.js';
 
@@ -74,6 +74,7 @@ export interface ProcessorDependencies {
   pdfExecutor?: typeof safeExec;
   previewExecutor?: typeof safeExec;
   officePreviewAdapter?: Adapter<Record<string, never>>;
+  getSecret(jobId: string): Promise<string | null>;
   now?: () => Date;
 }
 
@@ -94,6 +95,8 @@ const SAFE_MESSAGES: Partial<Record<ErrorCode, string>> = {
   [ErrorCode.IMAGE_TOO_LARGE]: 'Dimensi gambar melebihi batas yang diizinkan.',
   [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
   [ErrorCode.PASSWORD_PROTECTED]: 'File terlindungi kata sandi.',
+  [ErrorCode.INVALID_PASSWORD]: 'Kata sandi PDF tidak benar.',
+  [ErrorCode.SECRET_UNAVAILABLE]: 'Kata sandi tidak tersedia atau telah kedaluwarsa. Buat job baru.',
   [ErrorCode.ENGINE_UNAVAILABLE]: 'Engine pemrosesan tidak tersedia.',
   [ErrorCode.ENGINE_FAILED]: 'Engine gagal memproses file.',
   [ErrorCode.TIMEOUT]: 'Pemrosesan melewati batas waktu.',
@@ -120,10 +123,11 @@ function safeWorkerError(error: unknown, timedOut = false, aborted = false, file
 }
 
 function timeoutSecondsForOperation(operation: string, config: ProcessorConfig): number {
-  if (operation === 'doc.to_pdf') return config.TIMEOUT_DOC_TO_PDF_S;
+  if (operation === 'doc.to_pdf' || operation === 'html.to_pdf') return config.TIMEOUT_DOC_TO_PDF_S;
   if (operation === 'pdf.compress') return config.TIMEOUT_PDF_COMPRESS_S;
   if (operation === 'compress.target_size') return config.TIMEOUT_TARGET_SIZE_S;
   if (operation === 'pdf.to_images') return config.TIMEOUT_PDF_TO_IMAGES_S;
+  if (operation === 'pdf.to_txt') return config.TIMEOUT_PDF_TO_IMAGES_S;
   if (operation === 'pdf.ocr') return config.TIMEOUT_PDF_OCR_S;
   if (operation === 'pdf.to_docx' || operation === 'pdf.to_xlsx') return config.TIMEOUT_PDF_TO_OFFICE_S;
   if (operation === 'archive.zip_create' || operation === 'archive.zip_extract') return ARCHIVE_TIMEOUT_SECONDS;
@@ -212,9 +216,8 @@ async function updateFileProgress(
   if (result.count === 0) await ensureRunning(database, jobId);
 }
 
-async function collectMagicBytes(path: string, sizeBytes: number): Promise<Uint8Array> {
-  const scanBytes = Math.min(sizeBytes, MAX_MAGIC_SCAN_BYTES);
-  const stream = createReadStream(path, { start: 0, end: scanBytes - 1 });
+async function collectMagicBytes(path: string, start: number, length: number): Promise<Uint8Array> {
+  const stream = createReadStream(path, { start, end: start + length - 1 });
   const chunks: Buffer[] = [];
   for await (const chunk of stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   return Buffer.concat(chunks);
@@ -224,8 +227,15 @@ async function inspectInput(path: string, stored: StoredFileRecord, maxBytes: nu
   const fileStat = await stat(path);
   if (!fileStat.isFile() || fileStat.size <= 0) throw new AppError(ErrorCode.CORRUPT_FILE, 'File kosong atau tidak valid.');
   if (fileStat.size > maxBytes) throw new AppError(ErrorCode.FILE_TOO_LARGE, 'Ukuran file melebihi batas yang diizinkan.');
-  const bytes = await collectMagicBytes(path, fileStat.size);
-  const detected = fileStat.size <= MAX_MAGIC_SCAN_BYTES ? detectMagicBytes(bytes) : detectMagicPrefix(bytes);
+  const scanBytes = Math.min(fileStat.size, MAX_MAGIC_SCAN_BYTES);
+  const prefix = await collectMagicBytes(path, 0, scanBytes);
+  const detected = fileStat.size <= MAX_MAGIC_SCAN_BYTES
+    ? detectMagicBytes(prefix)
+    : detectMagicBytesFromParts(
+      prefix,
+      await collectMagicBytes(path, Math.max(0, fileStat.size - MAX_MAGIC_SCAN_BYTES), Math.min(fileStat.size, MAX_MAGIC_SCAN_BYTES)),
+      fileStat.size
+    );
   const compatibleOffice = detected.mime === 'application/zip' && OFFICE_MIMES.has(stored.mime);
   if (detected.mime !== stored.mime && !compatibleOffice) {
     throw new AppError(ErrorCode.TYPE_MISMATCH, 'Format file tidak cocok dengan metadata tersimpan.');
@@ -333,6 +343,8 @@ function isFatalPerFileError(error: unknown): boolean {
     || code === ErrorCode.TIMEOUT
     || code === ErrorCode.ENGINE_UNAVAILABLE
     || code === ErrorCode.CONFLICT
+    || code === ErrorCode.INVALID_PASSWORD
+    || code === ErrorCode.SECRET_UNAVAILABLE
     || code === ErrorCode.INTERNAL;
 }
 
@@ -397,9 +409,19 @@ export async function processJob(
   };
   let successfulFiles = 0;
   let firstFileError: AppError | undefined;
+  let jobSecret: string | undefined;
+  let passwordFile: string | undefined;
   try {
     await rm(workDir, { recursive: true, force: true });
     await mkdir(workDir, { recursive: true, mode: 0o700 });
+    if (job.operation === 'pdf.protect' || job.operation === 'pdf.unlock') {
+      jobSecret = await dependencies.getSecret(job.id) ?? undefined;
+      if (jobSecret === undefined) throw new AppError(ErrorCode.SECRET_UNAVAILABLE, SAFE_MESSAGES[ErrorCode.SECRET_UNAVAILABLE] ?? 'Kata sandi tidak tersedia.');
+      if (job.operation === 'pdf.protect') {
+        passwordFile = join(workDir, 'qpdf-worker.password');
+        await writeFile(passwordFile, `${jobSecret}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      }
+    }
     const limits = limitsFromConfig(dependencies.config);
     await updateStage(dependencies.database, job.id, 'validating');
     await dependencies.database.job.updateMany({
@@ -495,6 +517,7 @@ export async function processJob(
           workDir: item.workDir,
           inputs: item.inputs,
           options: item.options,
+          ...(jobSecret === undefined ? {} : { secret: jobSecret }),
           signal: abort.controller.signal,
           limits,
           logger: dependencies.logger,
@@ -515,8 +538,11 @@ export async function processJob(
             pdfExecutor: dependencies.pdfExecutor,
             signal: abort.controller.signal,
             maxPdfPages: output.mime === 'application/pdf'
-              ? Math.min(dependencies.config.MAX_PDF_PAGES, 50)
+              ? (job.operation === 'pdf.protect' || job.operation === 'pdf.unlock' || job.operation === 'pdf.watermark'
+                ? dependencies.config.MAX_PDF_PAGES
+                : Math.min(dependencies.config.MAX_PDF_PAGES, 50))
               : dependencies.config.MAX_PDF_PAGES,
+            ...(job.operation === 'pdf.protect' && passwordFile !== undefined ? { passwordFile } : {}),
             maxImagePixels: dependencies.config.MAX_IMAGE_MEGAPIXELS * 1_000_000
           });
           verified.push(checked);
@@ -570,16 +596,40 @@ export async function processJob(
         }
         for (const verifiedOutput of verified) {
           if (verifiedOutput.output.role !== 'OUTPUT' || verifiedOutput.mime !== 'application/pdf') continue;
-          const thumbnail = await createPdfThumbnail(
-            verifiedOutput.output.path,
-            item.workDir,
-            verifiedOutput.output.suggestedName,
-            dependencies.previewExecutor,
-            abort.controller.signal
-          );
-          const preview = await verifyOutput(thumbnail, item.workDir, { signal: abort.controller.signal });
-          preview.sourcePath = verifiedOutput.output.path;
-          previews.push(preview);
+          let previewSourcePath = verifiedOutput.output.path;
+          if (job.operation === 'pdf.protect' && passwordFile !== undefined) {
+            previewSourcePath = join(item.workDir, 'protected-preview-source.pdf');
+            const decrypted = await (dependencies.pdfExecutor ?? safeExec)('qpdf', [
+              `--password-file=${passwordFile}`,
+              verifiedOutput.output.path,
+              '--decrypt',
+              '--',
+              previewSourcePath
+            ], {
+              cwd: item.workDir,
+              signal: abort.controller.signal,
+              timeoutMs: 60_000,
+              maxStdoutBytes: 64 * 1024,
+              maxStderrBytes: 64 * 1024
+            });
+            if (decrypted.exitCode !== 0) throw new AppError(ErrorCode.OUTPUT_INVALID, 'Output PDF hasil proses tidak valid.');
+            const decryptedPdf = await verifyPdf(previewSourcePath, dependencies.pdfExecutor, abort.controller.signal, verifiedOutput.pageCount);
+            if (decryptedPdf.pageCount !== verifiedOutput.pageCount) throw new AppError(ErrorCode.OUTPUT_INVALID, 'Jumlah halaman preview PDF tidak sesuai.');
+          }
+          try {
+            const thumbnail = await createPdfThumbnail(
+              previewSourcePath,
+              item.workDir,
+              verifiedOutput.output.suggestedName,
+              dependencies.previewExecutor,
+              abort.controller.signal
+            );
+            const preview = await verifyOutput(thumbnail, item.workDir, { signal: abort.controller.signal });
+            preview.sourcePath = verifiedOutput.output.path;
+            previews.push(preview);
+          } finally {
+            if (previewSourcePath !== verifiedOutput.output.path) await rm(previewSourcePath, { force: true });
+          }
         }
         for (const verifiedOutput of verified) {
           if (verifiedOutput.output.role !== 'OUTPUT' || !verifiedOutput.mime.startsWith('image/')) continue;

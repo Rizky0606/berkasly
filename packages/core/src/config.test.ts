@@ -86,6 +86,11 @@ describe('loadConfig', () => {
     expect(config.HEIF_ENABLED).toBe(true);
   });
 
+  it('keeps AVIF disabled unless explicitly enabled', () => {
+    expect(loadConfig(VALID_ENV).AVIF_ENABLED).toBe(false);
+    expect(loadConfig({ ...VALID_ENV, AVIF_ENABLED: 'true' }).AVIF_ENABLED).toBe(true);
+  });
+
   it('accepts shell-style quotes around the password hash', () => {
     const config = loadConfig({ ...VALID_ENV, OWNER_PASSWORD_HASH: `'${VALID_ENV.OWNER_PASSWORD_HASH}'` });
 

@@ -10,12 +10,14 @@ import {
   createLogger,
   ErrorCode,
   LocalStorageDriver,
+  MAX_MAGIC_SCAN_BYTES,
   createGotenbergDocToPdfAdapter,
   createGhostscriptPdfTargetSizeAdapter,
   createQpdfPdfMergeAdapter,
   createQpdfPdfSplitAdapter,
   createQpdfPdfExtractPagesAdapter,
   createQpdfPdfRotateAdapter,
+  createPdfWatermarkAdapter,
   createQpdfPdfReorderAdapter,
   createPopplerPdfToImagesAdapter,
   createPdfOcrAdapter,
@@ -37,6 +39,7 @@ import {
 } from '@berkasly/core';
 import { FileRole, JobStatus } from '@berkasly/db';
 import sharp from 'sharp';
+import { createPopplerPdfToTextAdapter } from '../../../packages/core/src/adapters/poppler/pdf-to-text.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { processJob, type ProcessorDependencies } from './processor.js';
@@ -123,7 +126,7 @@ function makeAdapter(run: Adapter<Record<string, never>>['run'], operation = 'no
 
 async function makeFixture(
   adapter: Adapter = noopCopyAdapter,
-  fixtureOptions: { operation?: string; fixtureName?: string; fixtureBytes?: Buffer; originalName?: string; mime?: string; timeoutImageSeconds?: number; storageMaxBytes?: number } = {}
+  fixtureOptions: { operation?: string; fixtureName?: string; fixtureBytes?: Buffer; originalName?: string; mime?: string; timeoutImageSeconds?: number; storageMaxBytes?: number; maxUploadMb?: number } = {}
 ): Promise<{
   dependencies: ProcessorDependencies;
   storage: LocalStorageDriver;
@@ -170,7 +173,7 @@ async function makeFixture(
   };
   const config = {
     WORK_DIR: workDir,
-    MAX_UPLOAD_MB: 1,
+    MAX_UPLOAD_MB: fixtureOptions.maxUploadMb ?? 1,
     MAX_BATCH_FILES: 10,
     MAX_PDF_PAGES: 10,
     MAX_IMAGE_MEGAPIXELS: 10,
@@ -193,7 +196,8 @@ async function makeFixture(
     heavySemaphore: new Semaphore(1),
     logger: createLogger({ LOG_LEVEL: 'silent' }),
     config,
-    previewExecutor: thumbnailExecutor()
+    previewExecutor: thumbnailExecutor(),
+    getSecret: async () => null
   };
   dependencies.registry.register(adapter);
   return {
@@ -308,6 +312,20 @@ function docxPackage(): Buffer {
   ]);
 }
 
+function openDocumentPackage(mime: string, contentSize = 64): Buffer {
+  return officePackage([
+    { name: 'mimetype', contents: mime },
+    { name: 'content.xml', contents: 'x'.repeat(contentSize) }
+  ]);
+}
+
+function largeOdtPackage(): Buffer {
+  const mime = 'application/vnd.oasis.opendocument.text';
+  const localHeadersSize = 30 + Buffer.byteLength('mimetype') + Buffer.byteLength(mime)
+    + 30 + Buffer.byteLength('content.xml');
+  return openDocumentPackage(mime, MAX_MAGIC_SCAN_BYTES - localHeadersSize - 1);
+}
+
 function xlsxPackage(): Buffer {
   return officePackage([
     { name: '[Content_Types].xml', contents: '<Types><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>' },
@@ -321,6 +339,59 @@ async function validPdfBytes(): Promise<Buffer> {
   return Buffer.from('%PDF-1.7\nprocessor fixture\n', 'ascii');
 }
 
+
+  it('fails closed when a password job has no Redis secret', async () => {
+    const adapter = makeAdapter(vi.fn(async () => ({ outputs: [], warnings: [] })), 'pdf.protect');
+    const fixture = await makeFixture(adapter, {
+      operation: 'pdf.protect', fixtureBytes: await validPdfBytes(), originalName: 'sumber.pdf', mime: 'application/pdf'
+    });
+    const getSecret = vi.fn(async () => null);
+    Object.assign(fixture.dependencies, { getSecret });
+    try {
+      await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'pdf.protect' }, fixture.dependencies))
+        .rejects.toMatchObject({ code: ErrorCode.SECRET_UNAVAILABLE });
+      expect(getSecret).toHaveBeenCalledWith(fixture.jobId);
+      expect(adapter.run).not.toHaveBeenCalled();
+      expect(fixture.state.job.status).toBe(JobStatus.FAILED);
+      expect(fixture.state.outputs).toHaveLength(0);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('passes a consumed Redis secret to the adapter without storing it in job state', async () => {
+    const password = 'secret password value';
+    let receivedSecret: string | undefined;
+    const adapter = makeAdapter(async (context) => {
+      receivedSecret = (context as typeof context & { secret?: string }).secret;
+      const path = join(context.workDir, 'protected.pdf');
+      await writeFile(path, await validPdfBytes());
+      return { outputs: [{ path, mime: 'application/pdf', suggestedName: 'protected.pdf', role: 'OUTPUT' }], warnings: [] };
+    }, 'pdf.protect');
+    const fixture = await makeFixture(adapter, {
+      operation: 'pdf.protect', fixtureBytes: await validPdfBytes(), originalName: 'sumber.pdf', mime: 'application/pdf'
+    });
+    Object.assign(fixture.dependencies, { getSecret: vi.fn(async () => password) });
+    fixture.dependencies.pdfExecutor = vi.fn<PdfExecutor>(async (_command, args = []) => {
+      if (args.includes('--decrypt')) {
+        const outputPath = args.at(-1);
+        if (outputPath !== undefined) await writeFile(outputPath, await validPdfBytes());
+      }
+      return { stdout: args.includes('--show-npages') ? '1\n' : '', stderr: '', exitCode: 0, signal: null };
+    });
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'pdf.protect' }, fixture.dependencies);
+      expect(receivedSecret).toBe(password);
+      expect(JSON.stringify(fixture.state.job.options)).not.toContain(password);
+      expect(fixture.state.job).not.toHaveProperty('secret');
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(1);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.PREVIEW)).toHaveLength(1);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
 
   it('processes image.convert through Sharp, verifies dimensions, persists metadata, and cleans workDir', async () => {
     const fixtureBytes = await sharp({
@@ -497,6 +568,7 @@ async function validPdfBytes(): Promise<Buffer> {
       originalName: 'foto.jpg',
       mime: 'image/jpeg'
     });
+    fixture.dependencies.config.TIMEOUT_TARGET_SIZE_S = 30;
     fixture.state.job.options = { targetBytes: 1, minQuality: 1, maxAttempts: 8 };
     try {
       await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'compress.target_size' }, fixture.dependencies);
@@ -603,6 +675,27 @@ async function validPdfBytes(): Promise<Buffer> {
   });
 
 describe('processJob', () => {
+  it('accepts an ODT whose central directory lies beyond the magic prefix limit', async () => {
+    const bytes = largeOdtPackage();
+    const fixture = await makeFixture(noopCopyAdapter, {
+      fixtureBytes: bytes,
+      originalName: 'dokumen.odt',
+      mime: 'application/vnd.oasis.opendocument.text',
+      storageMaxBytes: bytes.byteLength,
+      maxUploadMb: 4
+    });
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'noop.copy' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.outputs[0]).toMatchObject({
+        mime: 'application/vnd.oasis.opendocument.text',
+        originalName: 'copy-dokumen.odt'
+      });
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
   it.each([
     ['pdf.to_docx', 'report.docx', DOCX_MIME, docxPackage, 'docxTableCount'],
     ['pdf.to_xlsx', 'report.xlsx', XLSX_MIME, xlsxPackage, 'xlsxSheetCount']
@@ -982,6 +1075,36 @@ describe('processJob', () => {
   });
 
   it.each([
+    ['laporan.odt', 'application/vnd.oasis.opendocument.text', () => openDocumentPackage('application/vnd.oasis.opendocument.text')],
+    ['anggaran.ods', 'application/vnd.oasis.opendocument.spreadsheet', () => openDocumentPackage('application/vnd.oasis.opendocument.spreadsheet')],
+    ['presentasi.odp', 'application/vnd.oasis.opendocument.presentation', () => openDocumentPackage('application/vnd.oasis.opendocument.presentation')],
+    ['catatan.rtf', 'application/rtf', () => Buffer.from('{\\rtf1\\ansi Catatan}', 'ascii')]
+  ] as const)('converts %s to a verified PDF in the worker pipeline', async (originalName, mime, makeBytes) => {
+    const pdf = Buffer.from('%PDF-1.7\nfixture\n', 'ascii');
+    const fetchMock = vi.fn(async () => new Response(pdf, { status: 200 }));
+    const adapter = createGotenbergDocToPdfAdapter('http://gotenberg:3000', {
+      fetch: fetchMock as typeof fetch,
+      sleep: vi.fn(async () => undefined)
+    });
+    const fixture = await makeFixture(adapter, {
+      operation: 'doc.to_pdf', fixtureBytes: makeBytes(), originalName, mime
+    });
+    fixture.dependencies.pdfExecutor = vi.fn(async (_command: string, args?: readonly string[]) => ({
+      stdout: args?.[0] === '--show-npages' ? '1\n' : '', stderr: '', exitCode: 0, signal: null
+    }));
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'doc.to_pdf' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(1);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.PREVIEW)).toHaveLength(1);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it.each([
     ['doc-to-pdf.xlsx', 'laporan.xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'],
     ['doc-to-pdf.pptx', 'presentasi.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation'],
     ['doc-to-pdf.txt', 'catatan.txt', 'text/plain; charset=utf-8']
@@ -1234,6 +1357,60 @@ describe('processJob', () => {
     } finally { await fixture.cleanup(); }
   });
 
+  it.each([
+    { pageCount: 51, status: JobStatus.COMPLETED, errorCode: null },
+    { pageCount: 101, status: JobStatus.FAILED, errorCode: ErrorCode.TOO_MANY_PAGES }
+  ])('uses MAX_PDF_PAGES for watermark output verification ($pageCount pages)', async ({ pageCount, status, errorCode }) => {
+    const adapter = makeAdapter(async (context) => {
+      const path = join(context.workDir, 'watermarked.pdf');
+      await writeFile(path, await validPdfBytes());
+      return { outputs: [{ path, mime: 'application/pdf', suggestedName: 'watermarked.pdf', role: 'OUTPUT' }], warnings: [] };
+    }, 'pdf.watermark');
+    const fixture = await makeFixture(adapter, {
+      operation: 'pdf.watermark', fixtureBytes: await validPdfBytes(), originalName: 'laporan.pdf', mime: 'application/pdf'
+    });
+    fixture.dependencies.config.MAX_PDF_PAGES = 100;
+    fixture.dependencies.pdfExecutor = vi.fn<PdfExecutor>(async (_command, args = []) => ({
+      stdout: args[0] === '--show-npages' ? `${pageCount}\n` : '', stderr: '', exitCode: 0, signal: null
+    }));
+    try {
+      const processing = processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'pdf.watermark' }, fixture.dependencies);
+      if (status === JobStatus.COMPLETED) await processing;
+      else await expect(processing).rejects.toMatchObject({ code: ErrorCode.TOO_MANY_PAGES });
+      expect(fixture.state.job.status).toBe(status);
+      expect(fixture.state.job.errorCode ?? null).toBe(errorCode);
+      if (status === JobStatus.COMPLETED) {
+        expect(fixture.state.outputs.find((output) => output.role === FileRole.OUTPUT)).toMatchObject({ mime: 'application/pdf', pageCount });
+        expect(fixture.state.outputs.filter((output) => output.role === FileRole.PREVIEW)).toHaveLength(1);
+      } else {
+        expect(fixture.state.outputs).toHaveLength(0);
+      }
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally { await fixture.cleanup(); }
+  });
+
+  it('watermarks selected pages, persists a PDF preview, and verifies page count', async () => {
+    const pdf = Buffer.from('JVBERi0xLjcKJYGBgYEKCjYgMCBvYmoKPDwKL0ZpbHRlciAvRmxhdGVEZWNvZGUKL1R5cGUgL09ialN0bQovTiA1Ci9GaXJzdCAyNgovTGVuZ3RoIDI3NAo+PgpzdHJlYW0KeJzVUk1LxDAQvedXzFFPmSZp2pVS0HZ7EWFZPCl7CNuwFGQj/QD9975sdhUP4sGTCS9f82YyyZuMmBTlTJpKQ4ZyXVJONtNUVUI+vr96kht38JOQ90M/0TM4TFtw4rgTsgnLcSYl6lp8eTRudi/hIJIrZZF8YWzG0C97P1LVrbuOuWBmawDLrFrMDbACFPawqRJroDBn4KzQzPoWti7BFskn2k/c/Oy/xgyujZw2cU2Z9p/3xrvWKYb6LZ9VLeRD6Fs3e7pqbxQrmymlOTdoT9f4jtG7Ofzfx53yH8Lxxxd+0znKG0UePWogqSy3fgrLuIfs4NXxv3w/uLvwhtphdGRMyAC18+dQMYy+hPoA7pijsAplbmRzdHJlYW0KZW5kb2JqCgo3IDAgb2JqCjw8Ci9TaXplIDgKL1Jvb3QgMiAwIFIKL0luZm8gMyAwIFIKL0ZpbHRlciAvRmxhdGVEZWNvZGUKL1R5cGUgL1hSZWYKL0xlbmd0aCAzNgovVyBbIDEgMiAyIF0KL0luZGV4IFsgMCA4IF0KPj4Kc3RyZWFtCnicFcSxDQAgDAMwpyBmzubronowusthylTTmnZckscHT1YCzAplbmRzdHJlYW0KZW5kb2JqCgpzdGFydHhyZWYKMzkyCiUlRU9G', 'base64');
+    const fixture = await makeFixture(createPdfWatermarkAdapter(), {
+      operation: 'pdf.watermark', fixtureBytes: pdf, originalName: 'laporan.pdf', mime: 'application/pdf'
+    });
+    fixture.state.job.options = { text: 'DRAFT', position: 'center', opacity: 0.25, rotation: -30, ranges: '2' };
+    fixture.dependencies.pdfExecutor = async (command, args = []) => {
+      if (command !== 'qpdf') throw new Error(`unexpected command: ${command}`);
+      if (args[0] === '--check') return { stdout: '', stderr: '', exitCode: 0, signal: null };
+      if (args[0] === '--show-npages') return { stdout: '2\n', stderr: '', exitCode: 0, signal: null };
+      throw new Error('unexpected qpdf arguments');
+    };
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'pdf.watermark' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(1);
+      expect(fixture.state.outputs.filter((output) => output.role === FileRole.PREVIEW)).toHaveLength(1);
+      expect(fixture.state.outputs.find((output) => output.role === FileRole.OUTPUT)).toMatchObject({ mime: 'application/pdf', pageCount: 2 });
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally { await fixture.cleanup(); }
+  });
+
   it('merges PDFs in position order, verifies pages, previews, and cleans workDir', async () => {
     const pdf = Buffer.from('%PDF-1.7\nfixture\n');
     const executor = vi.fn<PdfCompressExecutor>(async (command, args = []) => {
@@ -1336,6 +1513,30 @@ describe('processJob', () => {
       expect(ocrExecutor.mock.calls.find(([command]) => command === 'ocrmypdf')?.[2]).toMatchObject({ timeoutMs: 17_000 });
       expect(slotsDuringOcr).toEqual([0]);
       expect(fixture.dependencies.heavySemaphore.availableSlots()).toBe(1);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('persists PDF-to-TXT output and OCR suggestion, then cleans workDir', async () => {
+    const pdf = Buffer.from('%PDF-1.7\nfixture\n');
+    const executor = vi.fn(async (command: string, args: readonly string[] = []): Promise<SafeExecResult> => {
+      if (command === 'qpdf' && args[0] === '--show-npages') return { stdout: '1\n', stderr: '', exitCode: 0, signal: null };
+      if (command === 'pdftotext') await writeFile(args.at(-1) as string, 'hasil');
+      return { stdout: '', stderr: '', exitCode: 0, signal: null };
+    });
+    const adapter = createPopplerPdfToTextAdapter(executor);
+    const fixture = await makeFixture(adapter, {
+      operation: 'pdf.to_txt', fixtureBytes: pdf, originalName: 'laporan.pdf', mime: 'application/pdf'
+    });
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'pdf.to_txt' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(fixture.state.job.warnings).toEqual([expect.objectContaining({ code: 'OCR_SUGGESTED' })]);
+      const output = fixture.state.outputs.find((file) => file.role === FileRole.OUTPUT);
+      expect(output).toMatchObject({ mime: 'text/plain; charset=utf-8', originalName: 'laporan.txt' });
+      expect(await fixture.storage.exists(String(output?.storageKey))).toBe(true);
       expect(await isPresent(fixture.workDir)).toBe(false);
     } finally {
       await fixture.cleanup();

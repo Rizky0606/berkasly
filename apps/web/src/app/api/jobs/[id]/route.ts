@@ -4,7 +4,7 @@ import { requireMutationProtection, requireSession } from '../../../../lib/auth/
 import { errorResponse } from '../../../../lib/http.js';
 import { createStorageDriver } from '../../../../lib/files/service.js';
 import { getServerRuntime } from '../../../../lib/server.js';
-import { deleteOwnerJob, getOwnerJob } from '../../../../lib/jobs/service.js';
+import { deleteOwnerJob, getOwnerJob, jobQueueBroker } from '../../../../lib/jobs/service.js';
 
 export const runtime = 'nodejs';
 
@@ -13,7 +13,7 @@ export async function DELETE(request: NextRequest, context: { params: Promise<{ 
     const session = await requireSession(request);
     requireMutationProtection(request, session.token);
     const { config, database } = getServerRuntime();
-    await deleteOwnerJob(database, createStorageDriver(config), session.user.id, (await context.params).id);
+    await deleteOwnerJob(database, createStorageDriver(config), session.user.id, (await context.params).id, jobQueueBroker(config));
     return new NextResponse(null, { status: 204 });
   } catch (error) {
     return errorResponse(error);

@@ -19,7 +19,6 @@ describe('health checks', () => {
       const report = await checkDeepHealth({
         database,
         checkRedis: async () => undefined,
-        checkGotenberg: async () => undefined,
         dataDir: root,
         minFreeDiskMb: 1,
         logger: undefined
@@ -27,7 +26,6 @@ describe('health checks', () => {
       expect(report.status).toBe('ok');
       expect(report.checks.database.status).toBe('ok');
       expect(report.checks.redis.status).toBe('ok');
-      expect(report.checks.gotenberg.status).toBe('ok');
       expect(report.checks.disk.status).toBe('ok');
     } finally {
       await rm(root, { recursive: true, force: true });
@@ -40,7 +38,6 @@ describe('health checks', () => {
       const report = await checkDeepHealth({
         database: { query: vi.fn(async () => { throw new Error('/private/secret'); }) },
         checkRedis: async () => { throw new Error('redis secret'); },
-        checkGotenberg: async () => undefined,
         dataDir: root,
         minFreeDiskMb: 1
       });

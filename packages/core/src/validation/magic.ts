@@ -9,10 +9,16 @@ export const FileType = {
   WEBP: 'webp',
   GIF: 'gif',
   HEIF: 'heif',
+  AVIF: 'avif',
+  ODT: 'odt',
+  ODS: 'ods',
+  ODP: 'odp',
+  RTF: 'rtf',
   ZIP: 'zip',
   DOCX: 'docx',
   XLSX: 'xlsx',
   PPTX: 'pptx',
+  HTML: 'html',
   TXT: 'txt'
 } as const;
 
@@ -31,16 +37,28 @@ const FILE_METADATA: Record<FileType, Omit<DetectedFile, 'type'>> = {
   webp: { mime: 'image/webp', extension: 'webp' },
   gif: { mime: 'image/gif', extension: 'gif' },
   heif: { mime: 'image/heif', extension: 'heic' },
+  avif: { mime: 'image/avif', extension: 'avif' },
+  odt: { mime: 'application/vnd.oasis.opendocument.text', extension: 'odt' },
+  ods: { mime: 'application/vnd.oasis.opendocument.spreadsheet', extension: 'ods' },
+  odp: { mime: 'application/vnd.oasis.opendocument.presentation', extension: 'odp' },
+  rtf: { mime: 'application/rtf', extension: 'rtf' },
   zip: { mime: 'application/zip', extension: 'zip' },
   docx: { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', extension: 'docx' },
   xlsx: { mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', extension: 'xlsx' },
   pptx: { mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', extension: 'pptx' },
+  html: { mime: 'text/html', extension: 'html' },
   txt: { mime: 'text/plain; charset=utf-8', extension: 'txt' }
 };
 
 export const MAX_MAGIC_SCAN_BYTES = 2 * 1024 * 1024;
 const ZIP_MAX_SCAN_BYTES = MAX_MAGIC_SCAN_BYTES;
 const OOXML_CONTENT_TYPES_PATH = '[Content_Types].xml';
+const ODF_MIMETYPE_PATH = 'mimetype';
+const ODF_MIMETYPES = {
+  odt: 'application/vnd.oasis.opendocument.text',
+  ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  odp: 'application/vnd.oasis.opendocument.presentation'
+} as const;
 const OOXML_CONTENT_TYPES = {
   docx: 'wordprocessingml.document.main+xml',
   xlsx: 'spreadsheetml.sheet.main+xml',
@@ -62,6 +80,17 @@ function startsWithBytes(bytes: Uint8Array, signature: readonly number[], offset
 
 function ascii(bytes: Uint8Array, offset: number, length: number): string {
   return Buffer.from(bytes.subarray(offset, offset + length)).toString('latin1');
+}
+
+export function hasAvifBrand(bytes: Uint8Array): boolean {
+  if (ascii(bytes, 4, 4) !== 'ftyp' || bytes.length < 16) return false;
+  const majorBrand = ascii(bytes, 8, 4);
+  if (majorBrand === 'avif' || majorBrand === 'avis') return true;
+  for (let offset = 16; offset + 4 <= Math.min(bytes.length, 272); offset += 4) {
+    const brand = ascii(bytes, offset, 4);
+    if (brand === 'avif' || brand === 'avis') return true;
+  }
+  return false;
 }
 
 function isHeif(bytes: Uint8Array): boolean {
@@ -107,10 +136,12 @@ interface ZipEntry {
   compressedSize: number;
   uncompressedSize: number;
   compressionMethod: number;
+  flags: number;
+  crc: number;
   localHeaderOffset: number;
 }
 
-function readZipEntry(bytes: Uint8Array): ZipEntry | null {
+function readZipEntry(bytes: Uint8Array, expectedName = OOXML_CONTENT_TYPES_PATH, archiveOffset = 0): ZipEntry | null {
   const endOffset = findEndOfCentralDirectory(bytes);
   if (endOffset < 0) {
     return null;
@@ -119,12 +150,13 @@ function readZipEntry(bytes: Uint8Array): ZipEntry | null {
   const entryCount = readUint16(bytes, endOffset + 10);
   const centralDirectorySize = readUint32(bytes, endOffset + 12);
   const centralDirectoryOffset = readUint32(bytes, endOffset + 16);
-  if (entryCount === null || centralDirectorySize === null || centralDirectoryOffset === null
-    || centralDirectoryOffset + centralDirectorySize > bytes.length) {
+  const directoryOffset = centralDirectoryOffset === null ? null : centralDirectoryOffset - archiveOffset;
+  if (entryCount === null || centralDirectorySize === null || directoryOffset === null
+    || directoryOffset < 0 || directoryOffset + centralDirectorySize > bytes.length) {
     return null;
   }
 
-  let offset = centralDirectoryOffset;
+  let offset = directoryOffset;
   for (let index = 0; index < entryCount; index += 1) {
     if (!startsWithBytes(bytes, [0x50, 0x4b, 0x01, 0x02], offset)) {
       return null;
@@ -134,10 +166,12 @@ function readZipEntry(bytes: Uint8Array): ZipEntry | null {
     const nameLength = readUint16(bytes, offset + 28);
     const extraLength = readUint16(bytes, offset + 30);
     const commentLength = readUint16(bytes, offset + 32);
+    const flags = readUint16(bytes, offset + 8);
     const compressionMethod = readUint16(bytes, offset + 10);
+    const crc = readUint32(bytes, offset + 16);
     const localHeaderOffset = readUint32(bytes, offset + 42);
     if (compressedSize === null || uncompressedSize === null || nameLength === null || extraLength === null
-      || commentLength === null || compressionMethod === null || localHeaderOffset === null) {
+      || commentLength === null || flags === null || compressionMethod === null || crc === null || localHeaderOffset === null) {
       return null;
     }
     const nameStart = offset + 46;
@@ -146,12 +180,22 @@ function readZipEntry(bytes: Uint8Array): ZipEntry | null {
       return null;
     }
     const name = ascii(bytes, nameStart, nameLength);
-    if (name === OOXML_CONTENT_TYPES_PATH) {
-      return { name, compressedSize, uncompressedSize, compressionMethod, localHeaderOffset };
+    if (name === expectedName) {
+      return { name, compressedSize, uncompressedSize, compressionMethod, flags, crc, localHeaderOffset };
     }
     offset = nextOffset;
   }
   return null;
+}
+
+function readZipEntryFromParts(
+  tail: Uint8Array,
+  totalSize: number,
+  expectedName: string
+): ZipEntry | null {
+  const tailStart = totalSize - tail.byteLength;
+  if (tailStart <= 0) return readZipEntry(tail, expectedName);
+  return readZipEntry(tail, expectedName, tailStart);
 }
 
 function readZipEntryData(bytes: Uint8Array, entry: ZipEntry): Uint8Array | null {
@@ -181,6 +225,38 @@ function readZipEntryData(bytes: Uint8Array, entry: ZipEntry): Uint8Array | null
     }
   } catch {
     return null;
+  }
+  return null;
+}
+
+function detectOpenDocumentType(
+  bytes: Uint8Array,
+  entry = readZipEntry(bytes, ODF_MIMETYPE_PATH)
+): keyof typeof ODF_MIMETYPES | null {
+  if (entry === null || entry.localHeaderOffset !== 0 || entry.flags !== 0 || entry.compressionMethod !== 0
+    || entry.compressedSize !== entry.uncompressedSize || entry.uncompressedSize > ZIP_MAX_SCAN_BYTES
+    || !startsWithBytes(bytes, [0x50, 0x4b, 0x03, 0x04], 0)) return null;
+  const localFlags = readUint16(bytes, 6);
+  const localMethod = readUint16(bytes, 8);
+  const localCrc = readUint32(bytes, 14);
+  const localCompressedSize = readUint32(bytes, 18);
+  const localUncompressedSize = readUint32(bytes, 22);
+  const nameLength = readUint16(bytes, 26);
+  const extraLength = readUint16(bytes, 28);
+  if (localFlags !== entry.flags || localMethod !== entry.compressionMethod || localCrc !== entry.crc
+    || localCompressedSize !== entry.compressedSize || localUncompressedSize !== entry.uncompressedSize
+    || nameLength !== ODF_MIMETYPE_PATH.length || extraLength === null
+    || ascii(bytes, 30, nameLength) !== ODF_MIMETYPE_PATH) return null;
+  const mimeBytes = readZipEntryData(bytes, entry);
+  if (mimeBytes === null) return null;
+  let mime: string;
+  try {
+    mime = new TextDecoder('utf-8', { fatal: true }).decode(mimeBytes);
+  } catch {
+    return null;
+  }
+  for (const [type, expectedMime] of Object.entries(ODF_MIMETYPES) as [keyof typeof ODF_MIMETYPES, string][]) {
+    if (mime === expectedMime) return type;
   }
   return null;
 }
@@ -224,6 +300,12 @@ function unsupportedType(): AppError {
   return new AppError(ErrorCode.UNSUPPORTED_TYPE, 'Format file tidak didukung atau tidak dikenali.');
 }
 
+function isHtmlDocument(bytes: Uint8Array): boolean {
+  let offset = startsWithBytes(bytes, [0xef, 0xbb, 0xbf]) ? 3 : 0;
+  while ([0x09, 0x0a, 0x0c, 0x0d, 0x20].includes(bytes[offset] ?? -1)) offset += 1;
+  return /^(?:<!doctype\s+html(?:\s|>)|<html(?:\s|>))/u.test(ascii(bytes, offset, 32).toLowerCase());
+}
+
 function detectKnownPrefix(bytes: Uint8Array): DetectedFile | null {
   if (startsWithBytes(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) {
     return detected(FileType.PDF);
@@ -240,8 +322,14 @@ function detectKnownPrefix(bytes: Uint8Array): DetectedFile | null {
   if (ascii(bytes, 0, 6) === 'GIF87a' || ascii(bytes, 0, 6) === 'GIF89a') {
     return detected(FileType.GIF);
   }
+  if (hasAvifBrand(bytes)) {
+    return detected(FileType.AVIF);
+  }
   if (isHeif(bytes)) {
     return detected(FileType.HEIF);
+  }
+  if (ascii(bytes, 0, 5) === '{\\rtf') {
+    return detected(FileType.RTF);
   }
   if (startsWithBytes(bytes, [0x50, 0x4b, 0x03, 0x04]) || startsWithBytes(bytes, [0x50, 0x4b, 0x05, 0x06])) {
     return detected(FileType.ZIP);
@@ -262,9 +350,24 @@ export function detectMagicPrefix(input: Uint8Array): DetectedFile {
     return known;
   }
   if (isUtf8Text(bytes)) {
-    return detected(FileType.TXT);
+    return detected(isHtmlDocument(bytes) ? FileType.HTML : FileType.TXT);
   }
   throw unsupportedType();
+}
+
+export function detectMagicBytesFromParts(prefixInput: Uint8Array, tailInput: Uint8Array, totalSize: number): DetectedFile {
+  const prefix = prefixInput instanceof Uint8Array ? prefixInput : new Uint8Array(prefixInput);
+  const tail = tailInput instanceof Uint8Array ? tailInput : new Uint8Array(tailInput);
+  if (totalSize <= 0 || prefix.length === 0) {
+    throw new AppError(ErrorCode.CORRUPT_FILE, 'File kosong tidak dapat diproses.');
+  }
+  const known = detectKnownPrefix(prefix);
+  if (known?.type === FileType.ZIP) {
+    const entry = readZipEntryFromParts(tail, totalSize, ODF_MIMETYPE_PATH);
+    return detected(detectOpenDocumentType(prefix, entry) ?? FileType.ZIP);
+  }
+  if (known !== null) return known;
+  return detectMagicPrefix(prefix);
 }
 
 export function detectMagicBytes(input: Uint8Array): DetectedFile {
@@ -278,10 +381,12 @@ export function detectMagicBytes(input: Uint8Array): DetectedFile {
   }
   if (known?.type === FileType.ZIP) {
     const officeType = detectOfficeType(bytes);
-    return detected(officeType ?? FileType.ZIP);
+    if (officeType !== null) return detected(officeType);
+    const openDocumentType = detectOpenDocumentType(bytes);
+    return detected(openDocumentType ?? FileType.ZIP);
   }
   if (isUtf8Text(bytes)) {
-    return detected(FileType.TXT);
+    return detected(isHtmlDocument(bytes) ? FileType.HTML : FileType.TXT);
   }
   throw unsupportedType();
 }

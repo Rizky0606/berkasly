@@ -1,7 +1,7 @@
-import { open, lstat, realpath } from 'node:fs/promises';
+import { open, lstat, realpath, type FileHandle } from 'node:fs/promises';
 import { isAbsolute, relative, resolve } from 'node:path';
 
-import { AppError, ErrorCode, detectMagicBytes, detectMagicPrefix, MAX_MAGIC_SCAN_BYTES } from '@berkasly/core';
+import { AppError, ErrorCode, detectMagicBytes, detectMagicBytesFromParts, detectMagicPrefix, MAX_MAGIC_SCAN_BYTES } from '@berkasly/core';
 import type { AdapterOutputFile } from '@berkasly/core';
 
 import { verifyImage } from './verify/image.js';
@@ -27,7 +27,14 @@ export interface VerifiedOutput {
   sourcePath?: string;
 }
 
-const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heif']);
+const IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/heif', 'image/avif']);
+const OPENDOCUMENT_MIMES = new Set([
+  'application/vnd.oasis.opendocument.text',
+  'application/vnd.oasis.opendocument.spreadsheet',
+  'application/vnd.oasis.opendocument.presentation'
+]);
+
+const MAX_UTF8_SEQUENCE_BYTES = 4;
 
 const OFFICE_MIMES = new Set([
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -40,12 +47,23 @@ function mimeMatches(detected: string, expected: string): boolean {
     || (detected.startsWith('image/') && IMAGE_MIMES.has(expected) && detected === expected);
 }
 
+async function readFileRange(handle: FileHandle, length: number, position: number): Promise<Buffer> {
+  const bytes = Buffer.allocUnsafe(length);
+  let offset = 0;
+  while (offset < length) {
+    const { bytesRead } = await handle.read(bytes, offset, length - offset, position + offset);
+    if (bytesRead === 0) throw new AppError(ErrorCode.OUTPUT_INVALID, 'Output berubah saat diverifikasi.');
+    offset += bytesRead;
+  }
+  return bytes;
+}
 
 export interface VerifyOutputOptions {
   pdfExecutor?: PdfExecutor;
   signal?: AbortSignal;
   maxPdfPages?: number;
   maxImagePixels?: number;
+  passwordFile?: string;
 }
 
 export async function verifyOutput(
@@ -69,20 +87,26 @@ export async function verifyOutput(
     if (!fileStat.isFile() || fileStat.size <= 0) {
       throw new AppError(ErrorCode.OUTPUT_INVALID, 'Output hasil proses tidak valid.');
     }
-    const scanBytes = Math.min(fileStat.size, MAX_MAGIC_SCAN_BYTES);
+    const scanBytes = Math.min(fileStat.size, MAX_MAGIC_SCAN_BYTES + (output.mime.startsWith('text/plain') ? MAX_UTF8_SEQUENCE_BYTES : 0));
     const handle = await open(filePath, 'r');
-    const scanned = Buffer.allocUnsafe(scanBytes);
+    let detected: ReturnType<typeof detectMagicBytes>;
     try {
-      await handle.read(scanned, 0, scanBytes, 0);
+      const scanned = await readFileRange(handle, scanBytes, 0);
+      if (fileStat.size > MAX_MAGIC_SCAN_BYTES && OPENDOCUMENT_MIMES.has(output.mime)) {
+        const tailStart = Math.max(0, fileStat.size - MAX_MAGIC_SCAN_BYTES);
+        const tail = await readFileRange(handle, fileStat.size - tailStart, tailStart);
+        detected = detectMagicBytesFromParts(scanned, tail, fileStat.size);
+      } else {
+        detected = fileStat.size <= MAX_MAGIC_SCAN_BYTES ? detectMagicBytes(scanned) : detectMagicPrefix(scanned);
+      }
     } finally {
       await handle.close();
     }
-    const detected = fileStat.size <= MAX_MAGIC_SCAN_BYTES ? detectMagicBytes(scanned) : detectMagicPrefix(scanned);
     if (!mimeMatches(detected.mime, output.mime)) {
       throw new AppError(ErrorCode.OUTPUT_INVALID, 'Tipe output hasil proses tidak sesuai.');
     }
     if (output.mime === 'application/pdf') {
-      const verifiedPdf = await verifyPdf(filePath, options.pdfExecutor, options.signal, options.maxPdfPages);
+      const verifiedPdf = await verifyPdf(filePath, options.pdfExecutor, options.signal, options.maxPdfPages, options.passwordFile);
       return {
         output,
         sizeBytes: verifiedPdf.sizeBytes,
@@ -102,7 +126,7 @@ export async function verifyOutput(
       };
     }
     if (output.mime === 'image/jpeg' || output.mime === 'image/png' || output.mime === 'image/webp'
-      || output.mime === 'image/gif' || output.mime === 'image/heif') {
+      || output.mime === 'image/gif' || output.mime === 'image/heif' || output.mime === 'image/avif') {
       if (output.mime === 'image/gif' || output.mime === 'image/heif') {
         return { output, sizeBytes: fileStat.size, mime: output.mime };
       }

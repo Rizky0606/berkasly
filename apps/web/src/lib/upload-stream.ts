@@ -8,7 +8,7 @@ import {
   ErrorCode,
   MAX_MAGIC_SCAN_BYTES,
   createStorageKey,
-  detectMagicPrefix,
+  detectMagicBytesFromParts,
   inspectFile,
   type LocalStorageDriver
 } from '@berkasly/core';
@@ -67,9 +67,20 @@ async function inspectStoredFile(
     chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   }
   const bytes = Buffer.concat(chunks);
+  const tailStart = sizeBytes > scanBytes ? Math.max(0, sizeBytes - MAX_MAGIC_SCAN_BYTES) : sizeBytes;
+  const tailStream = tailStart < sizeBytes ? await storage.getStream(storageKey, {
+    start: tailStart,
+    end: sizeBytes - 1
+  }) : undefined;
+  const tailChunks: Buffer[] = [];
+  if (tailStream !== undefined) {
+    for await (const chunk of tailStream) {
+      tailChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+  }
   const detected = sizeBytes <= MAX_MAGIC_SCAN_BYTES
     ? inspectFile(bytes, { maxBytes })
-    : { ...detectMagicPrefix(bytes), sizeBytes };
+    : { ...detectMagicBytesFromParts(bytes, Buffer.concat(tailChunks), sizeBytes), sizeBytes };
   return { mime: detected.mime, extension: detected.extension };
 }
 

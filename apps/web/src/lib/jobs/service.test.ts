@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AppError, ErrorCode } from '@berkasly/core';
 import { FileRole, JobStatus } from '@berkasly/db';
 
-import { cancelOwnerJob, createOwnerJob, getOwnerJob, listOwnerJobs, retryOwnerJob } from './service.js';
+import { cancelOwnerJob, createOwnerJob, deleteOwnerJob, getOwnerJob, listOwnerJobs, retryOwnerJob } from './service.js';
 
 const OWNER = '11111111-1111-4111-8111-111111111111';
 const INPUT_ID = '22222222-2222-4222-8222-222222222222';
@@ -66,7 +66,10 @@ function database(operation: string = 'noop.copy', queue: string = 'light') {
   return {
     storedFile: { findMany: vi.fn(async (_args?: unknown) => [file()]) },
     job: {
-      create: vi.fn(async (_args?: unknown) => ({ ...row, id: JOB_ID })),
+      create: vi.fn(async (args?: unknown) => {
+        const id = (args as { data?: { id?: string } } | undefined)?.data?.id ?? JOB_ID;
+        return { ...row, id };
+      }),
       findFirst: vi.fn(async (_args?: unknown) => row),
       findMany: vi.fn(async (_args?: unknown) => [row]),
       updateMany: vi.fn(async (_args?: unknown) => ({ count: 1 })),
@@ -79,6 +82,11 @@ const queueBroker = () => ({
   enqueue: vi.fn(async () => undefined),
   remove: vi.fn(async () => undefined),
   has: vi.fn(async () => false),
+  setSecret: vi.fn(async () => undefined),
+  getSecret: vi.fn(async () => null),
+  setAvifCapability: vi.fn(async () => undefined),
+  getAvifCapability: vi.fn(async () => false),
+  deleteSecret: vi.fn(async () => undefined),
   close: vi.fn(async () => undefined)
 });
 
@@ -113,8 +121,9 @@ describe('job service', () => {
         inputs: { create: [{ fileId: INPUT_ID, position: 0 }] }
       })
     }));
+    const createdJob = db.job.create.mock.calls[0]?.[0] as { data: { id: string } };
     expect(queues.enqueue).toHaveBeenCalledWith('light', expect.objectContaining({
-      jobId: JOB_ID,
+      jobId: createdJob.data.id,
       operation: 'noop.copy',
       userId: OWNER
     }));
@@ -129,6 +138,27 @@ describe('job service', () => {
     await expect(createOwnerJob(config(), db as never, OWNER, validInput, queueBroker())).rejects.toMatchObject({
       code: ErrorCode.NOT_FOUND
     });
+  });
+
+  it('stores a PDF password transiently, excluding it from DB options and queue payload', async () => {
+    const db = database('pdf.protect', 'light');
+    db.storedFile.findMany.mockResolvedValue([{ ...file(), mime: 'application/pdf' }] as never);
+    const queues = queueBroker();
+    const password = 'private password';
+
+    const created = await createOwnerJob(config(), db as never, OWNER, {
+      operation: 'pdf.protect', inputFileIds: [INPUT_ID], secret: password,
+      options: { allowPrinting: true, allowModifications: false, allowCopying: true }
+    }, queues);
+
+    const createdJob = db.job.create.mock.calls[0]?.[0] as { data: { id: string } };
+    expect(queues.setSecret).toHaveBeenCalledWith(createdJob.data.id, password);
+    expect(db.job.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ options: { allowPrinting: true, allowModifications: false, allowCopying: true } })
+    }));
+    expect(JSON.stringify(db.job.create.mock.calls)).not.toContain(password);
+    expect(JSON.stringify(queues.enqueue.mock.calls)).not.toContain(password);
+    expect(created).not.toHaveProperty('secret');
   });
 
   it('enqueues doc.to_pdf on the heavy queue', async () => {
@@ -184,6 +214,65 @@ describe('job service', () => {
     }
   });
 
+  it('removes a stored password when database creation fails', async () => {
+    const db = database('pdf.protect', 'light');
+    db.storedFile.findMany.mockResolvedValue([{ ...file(), mime: 'application/pdf' }] as never);
+    db.job.create.mockRejectedValue(new Error('database unavailable'));
+    const queues = queueBroker();
+
+    await expect(createOwnerJob(config(), db as never, OWNER, {
+      operation: 'pdf.protect', inputFileIds: [INPUT_ID], secret: 'private password', options: {}
+    }, queues)).rejects.toThrow('database unavailable');
+    const createdJob = db.job.create.mock.calls[0]?.[0] as { data: { id: string } };
+    expect(queues.setSecret).toHaveBeenCalledWith(createdJob.data.id, 'private password');
+    expect(queues.deleteSecret).toHaveBeenCalledWith(createdJob.data.id);
+  });
+
+  it('removes a pending password when a protected job is cancelled', async () => {
+    const db = database();
+    db.job.findFirst.mockResolvedValue({ ...job(JobStatus.QUEUED), operation: 'pdf.protect' } as never);
+    const queues = queueBroker();
+
+    await cancelOwnerJob(config(), db as never, OWNER, JOB_ID, queues);
+
+    expect(queues.deleteSecret).toHaveBeenCalledWith(JOB_ID);
+  });
+
+  it.each(['pdf.protect', 'pdf.unlock'])('rejects retry for %s without a fresh password', async (operation) => {
+    const db = database();
+    db.job.findFirst.mockResolvedValue({ ...job(JobStatus.FAILED), operation } as never);
+
+    await expect(retryOwnerJob(config(), db as never, OWNER, JOB_ID, queueBroker())).rejects.toMatchObject({
+      code: ErrorCode.CONFLICT
+    });
+    expect(db.job.create).not.toHaveBeenCalled();
+  });
+
+  it('removes transient secrets before deleting a protected job', async () => {
+    const db = database();
+    db.job.findFirst.mockResolvedValue({ ...job(JobStatus.FAILED), operation: 'pdf.unlock' } as never);
+    Object.assign(db.job, { delete: vi.fn(async () => undefined) });
+    Object.assign(db.storedFile, { delete: vi.fn(async () => undefined) });
+    const queues = queueBroker();
+
+    await deleteOwnerJob(db as never, { delete: vi.fn(async () => undefined) }, OWNER, JOB_ID, queues);
+
+    expect(queues.deleteSecret).toHaveBeenCalledWith(JOB_ID);
+  });
+
+  it('removes the transient password if queue submission fails', async () => {
+    const db = database('pdf.unlock', 'light');
+    db.storedFile.findMany.mockResolvedValue([{ ...file(), mime: 'application/pdf' }] as never);
+    const queues = queueBroker();
+    queues.enqueue.mockRejectedValue(new AppError(ErrorCode.ENGINE_UNAVAILABLE, 'queue unavailable'));
+
+    await expect(createOwnerJob(config(), db as never, OWNER, {
+      operation: 'pdf.unlock', inputFileIds: [INPUT_ID], secret: 'private password', options: {}
+    }, queues)).rejects.toMatchObject({ code: ErrorCode.ENGINE_UNAVAILABLE });
+    const createdJob = db.job.create.mock.calls[0]?.[0] as { data: { id: string } };
+    expect(queues.deleteSecret).toHaveBeenCalledWith(createdJob.data.id);
+  });
+
   it('deletes a queued database row if Redis enqueue fails', async () => {
     const db = database();
     const queues = queueBroker();
@@ -219,6 +308,14 @@ describe('job service', () => {
     expect(db.job.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       where: { id: JOB_ID, status: JobStatus.QUEUED },
       data: expect.objectContaining({ status: JobStatus.CANCELLED, errorCode: ErrorCode.CANCELLED })
+    }));
+  });
+
+  it('accepts watermark as a job-history operation filter', async () => {
+    const db = database('pdf.watermark', 'light');
+    await listOwnerJobs(db as never, OWNER, new URLSearchParams('operation=pdf.watermark'));
+    expect(db.job.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ operation: 'pdf.watermark' })
     }));
   });
 

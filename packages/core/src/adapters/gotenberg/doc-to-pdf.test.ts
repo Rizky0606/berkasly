@@ -101,6 +101,29 @@ describe('createGotenbergDocToPdfAdapter', () => {
     expect(result.metrics).toEqual({ engine: 'gotenberg', attempts: 1 });
   });
 
+  it('sends ODT, ODS, ODP, and RTF to the existing LibreOffice route', async () => {
+    const cases = [
+      ['laporan.odt', 'application/vnd.oasis.opendocument.text'],
+      ['anggaran.ods', 'application/vnd.oasis.opendocument.spreadsheet'],
+      ['presentasi.odp', 'application/vnd.oasis.opendocument.presentation'],
+      ['catatan.rtf', 'application/rtf']
+    ] as const;
+    for (const [originalName, mime] of cases) {
+      const fixture = await fixtureContext('input.bin', mime, originalName);
+      const fetchMock = vi.fn(async (...args: Parameters<typeof fetch>): Promise<Response> => {
+        const request = new Request(args[0], args[1]);
+        const file = (await request.formData()).get('files');
+        expect((file as Blob & { name: string }).name).toBe(originalName);
+        return new Response(PDF, { status: 200 });
+      });
+      const adapter = createGotenbergDocToPdfAdapter('http://gotenberg:3000', { fetch: fetchMock as typeof fetch });
+      expect(adapter.canHandle(fixture.context.inputs)).toBe(true);
+      const result = await adapter.run(fixture.context);
+      expect(fetchMock.mock.calls[0]?.[0]).toBe('http://gotenberg:3000/forms/libreoffice/convert');
+      expect(result.outputs[0]?.suggestedName).toBe(`${originalName.replace(/\.\w+$/u, '')}.pdf`);
+    }
+  });
+
   it('sends XLSX, PPTX, and Unicode TXT fixtures without changing the LibreOffice route', async () => {
     const cases = [
       ['doc-to-pdf.xlsx', XLSX_MIME, 'laporan.xlsx'],

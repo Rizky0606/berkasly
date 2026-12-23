@@ -8,6 +8,8 @@ const STATUS_BY_CODE: Partial<Record<string, number>> = {
   [ErrorCode.UNSUPPORTED_TYPE]: 400,
   [ErrorCode.CORRUPT_FILE]: 400,
   [ErrorCode.PASSWORD_PROTECTED]: 400,
+  [ErrorCode.INVALID_PASSWORD]: 400,
+  [ErrorCode.SECRET_UNAVAILABLE]: 409,
   [ErrorCode.TOO_MANY_PAGES]: 413,
   [ErrorCode.IMAGE_TOO_LARGE]: 413,
   [ErrorCode.FILE_TOO_LARGE]: 413,

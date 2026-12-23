@@ -8,7 +8,8 @@ vi.mock('../../../lib/auth/request.js', () => ({
 }));
 
 vi.mock('../../../lib/server.js', () => ({
-  getServerRuntime: () => ({ config: { HEIF_ENABLED: false } })
+  getServerRuntime: () => ({ config: { HEIF_ENABLED: false } }),
+  getCatalogCapabilities: async () => ({ heifEnabled: false, avifEnabled: true })
 }));
 
 describe('GET /api/tools', () => {
@@ -18,6 +19,6 @@ describe('GET /api/tools', () => {
     const payload: unknown = await response.json();
 
     expect(response.status).toBe(200);
-    expect(payload).toEqual({ tools: listTools({ heifEnabled: false }) });
+    expect(payload).toEqual({ tools: listTools({ heifEnabled: false, avifEnabled: true }) });
   });
 });

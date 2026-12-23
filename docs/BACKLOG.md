@@ -103,8 +103,8 @@ Cara membaca:
 - [x] Test integrasi: setelah siklus, storage dan DB konsisten; metrik jumlah/volume terhapus di-log.
 
 ### M0-13 Health & logging operasional (S)
-- [x] `GET /api/health` ringan; `/api/health/deep` (DB, Redis, Gotenberg, ruang disk) hanya internal/terautentikasi.
-- [x] Healthcheck Compose memakai endpoint tersebut.
+- [x] `GET /api/health` ringan; `/api/health/deep` (DB, Redis, ruang disk) hanya terautentikasi. Probe Gotenberg dijalankan dari healthcheck worker.
+- [x] Healthcheck Compose memeriksa endpoint ringan web; worker memeriksa Gotenberg serta biner/runtime yang dibutuhkan.
 - [x] Penolakan upload baru (`INSUFFICIENT_STORAGE`) saat sisa disk < ambang.
 
 ### M0-14 App shell UI (S)
@@ -360,20 +360,22 @@ Cara membaca:
 - [x] Batas penggunaan resource diterapkan dan didokumentasikan. Batas halaman efektif `min(MAX_PDF_PAGES, 50)`, output 100 MiB, watchdog 10 menit, kelas `heavy`/semaphore diuji dan dicatat di `PROCESSING_ENGINES.md`.
 
 ### M5-04 PDF protect/unlock (M)
-- [ ] Protect: password pengguna (+ izin dasar) via QPDF; Unlock: hanya bila pengguna memberikan password yang benar.
-- [ ] Password tidak pernah di-log atau disimpan di DB/opsi job tersimpan (redact).
+- [x] Protect: password pengguna dengan enkripsi AES-256 dan izin cetak/modifikasi/ekstraksi; unlock memakai password benar. Output diverifikasi dan preview tersedia.
+- [x] Password transient di Redis (TTL 24 jam, dikonsumsi sekali), tidak disimpan di DB/opsi/respons/payload/log/argv; file QPDF privat mode `0600`. Retry ditolak; kehilangan secret gagal tertutup.
 
 ### M5-05 Watermark PDF (M)
-- [ ] Teks watermark (posisi, opasitas, rotasi) pada semua/rentang halaman.
-- [ ] Preview sebelum final; verifikasi jumlah halaman.
+- [x] Teks watermark (posisi, opasitas, rotasi) pada semua/rentang halaman.
+- [x] Preview hasil worker tersedia sebelum download; jumlah halaman diverifikasi tetap sama.
+- [x] Smoke test runtime pada worker image ARM64 terisolasi: job selesai dalam 1.157 dtk; output satu halaman lolos `qpdf --check`, memuat teks watermark, dan memiliki preview.
 
 ### M5-06 Format tambahan (S)
-- [ ] ODT/ODS/ODP/RTF → PDF mengikuti dukungan Gotenberg; AVIF konversi/baca-tulis bila codec tersedia di ARM64.
-- [ ] Matriks `PROCESSING_ENGINES.md` diperbarui.
+- [x] ODT/ODS/ODP/RTF → PDF mengikuti dukungan Gotenberg; AVIF opt-in dan hanya aktif setelah worker ARM64 berhasil encode serta decode. Uji runtime terisolasi pada ARM64 mengonversi semua format menjadi PDF satu halaman (PDF lolos `qpdf --check`, teks fixture terbaca); AVIF berhasil dikonversi ke WebP 2×2 dan output terdekode.
+- [x] Matriks `PROCESSING_ENGINES.md` diperbarui.
 
 ### M5-07 HTML (file) → PDF (M)
-- [ ] Hanya file upload (tanpa URL); JavaScript dinonaktifkan; jaringan keluar diblokir untuk Chromium.
-- [ ] Sumber daya eksternal diabaikan; test dengan HTML yang mencoba memuat `http://169.254.169.254`.
+- [x] Hanya file upload (tanpa URL); JavaScript dinonaktifkan; jaringan keluar diblokir untuk Chromium.
+- [x] Sumber daya eksternal diabaikan; uji runtime Docker/ARM64 dengan HTML yang mencoba memuat `http://169.254.169.254`.
+- Bukti runtime terisolasi: PDF memuat `STATIC_RENDER_CONTENT`, tidak memuat `JAVASCRIPT_EXECUTED_SENTINEL`; request metadata dicatat Gotenberg sebagai diblokir oleh Chromium deny-list, dan preview satu halaman tersedia.
 
 ### M5-08 PDF → TXT (S)
 - [ ] Ekstraksi teks (Poppler `pdftotext`) dengan opsi mempertahankan layout; PDF scan → saran OCR.

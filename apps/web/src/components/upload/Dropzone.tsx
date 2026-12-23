@@ -71,7 +71,7 @@ const ACCEPTED_MIME: Record<string, true> = {
   'application/pdf': true, 'image/jpeg': true, 'image/png': true, 'image/webp': true, 'image/heif': true, 'image/gif': true,
   'application/zip': true, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': true,
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': true,
-  'application/vnd.openxmlformats-officedocument.presentationml.presentation': true, 'text/plain': true
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': true, 'text/plain': true, 'text/html': true
 };
 
 function errorMessage(payload: unknown, fallback: string): string {

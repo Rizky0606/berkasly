@@ -21,6 +21,24 @@ describe('job state machine', () => {
 });
 
 describe('job create contract', () => {
+  it('accepts PDF protect/unlock passwords separately from strict persisted options', () => {
+    const input = {
+      operation: 'pdf.protect',
+      inputFileIds: ['11111111-1111-4111-8111-111111111111'],
+      secret: 'keep-this-transient',
+      options: { allowPrinting: true, allowModifications: false, allowCopying: true }
+    };
+    expect(jobCreateInputSchema.parse(input)).toEqual(input);
+    expect(() => jobCreateInputSchema.parse({ ...input, secret: 'first-line\nsecond-line' })).toThrow();
+    expect(() => jobCreateInputSchema.parse({ ...input, options: { allowPrinting: true, unexpected: true } })).toThrow();
+    expect(jobCreateInputSchema.parse({
+      operation: 'pdf.unlock',
+      inputFileIds: ['11111111-1111-4111-8111-111111111111'],
+      secret: 'correct horse battery staple',
+      options: {}
+    }).operation).toBe('pdf.unlock');
+  });
+
   it('accepts noop.copy with UUID inputs and rejects unknown options', () => {
     const input = jobCreateInputSchema.parse({
       operation: 'noop.copy',
@@ -52,6 +70,8 @@ describe('job create contract', () => {
     expect(input.operation).toBe('doc.to_pdf');
     expect(input.inputFileIds).toHaveLength(2);
     expect(resourceClassForOperation(input.operation)).toBe('heavy');
+    expect(resourceClassForOperation('pdf.protect')).toBe('light');
+    expect(resourceClassForOperation('pdf.unlock')).toBe('light');
     expect(() => jobCreateInputSchema.parse({
       operation: 'doc.to_pdf', inputFileIds: [], options: {}
     })).toThrow();
@@ -59,6 +79,25 @@ describe('job create contract', () => {
       operation: 'doc.to_pdf',
       inputFileIds: ['11111111-1111-4111-8111-111111111111'],
       options: { unexpected: true }
+    })).toThrow();
+  });
+
+  it('accepts exactly one HTML input with empty options and assigns the heavy queue', () => {
+    const input = jobCreateInputSchema.parse({
+      operation: 'html.to_pdf',
+      inputFileIds: ['11111111-1111-4111-8111-111111111111'],
+      options: {}
+    });
+    expect(input.operation).toBe('html.to_pdf');
+    expect(resourceClassForOperation(input.operation)).toBe('heavy');
+    expect(() => jobCreateInputSchema.parse({ operation: 'html.to_pdf', inputFileIds: [], options: {} })).toThrow();
+    expect(() => jobCreateInputSchema.parse({
+      operation: 'html.to_pdf',
+      inputFileIds: ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'],
+      options: {}
+    })).toThrow();
+    expect(() => jobCreateInputSchema.parse({
+      operation: 'html.to_pdf', inputFileIds: ['11111111-1111-4111-8111-111111111111'], options: { url: 'https://example.test' }
     })).toThrow();
   });
 
@@ -193,6 +232,16 @@ describe('job create contract', () => {
     })).toThrow();
   });
 
+  it('accepts PDF-to-TXT layout options on the light queue', () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const defaults = jobCreateInputSchema.parse({ operation: 'pdf.to_txt', inputFileIds: [id], options: {} });
+    expect(defaults.options).toEqual({ preserveLayout: false });
+    expect(resourceClassForOperation(defaults.operation)).toBe('light');
+    expect(jobCreateInputSchema.parse({ operation: 'pdf.to_txt', inputFileIds: [id], options: { preserveLayout: true } }).options)
+      .toEqual({ preserveLayout: true });
+    expect(() => jobCreateInputSchema.parse({ operation: 'pdf.to_txt', inputFileIds: [id, id], options: {} })).toThrow();
+    expect(() => jobCreateInputSchema.parse({ operation: 'pdf.to_txt', inputFileIds: [id], options: { unexpected: true } })).toThrow();
+  });
   it('accepts searchable PDF OCR languages on the heavy queue', () => {
     const id = '11111111-1111-4111-8111-111111111111';
     const defaults = jobCreateInputSchema.parse({ operation: 'pdf.ocr', inputFileIds: [id], options: {} });
@@ -202,6 +251,26 @@ describe('job create contract', () => {
     expect(jobCreateInputSchema.parse({ operation: 'pdf.ocr', inputFileIds: [id], options: { language: 'eng' } }).options).toEqual({ language: 'eng' });
     expect(() => jobCreateInputSchema.parse({ operation: 'pdf.ocr', inputFileIds: [id], options: { language: 'deu' } })).toThrow();
     expect(() => jobCreateInputSchema.parse({ operation: 'pdf.ocr', inputFileIds: [id, id], options: {} })).toThrow();
+  });
+
+  it('accepts watermark settings for one PDF and validates page selection', () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const input = jobCreateInputSchema.parse({
+      operation: 'pdf.watermark',
+      inputFileIds: [id],
+      options: { text: 'CONFIDENTIAL', position: 'center', opacity: 0.25, rotation: -45, ranges: '1,3-4' }
+    });
+    expect(input.options).toEqual({ text: 'CONFIDENTIAL', position: 'center', opacity: 0.25, rotation: -45, ranges: '1,3-4' });
+    expect(resourceClassForOperation(input.operation)).toBe('light');
+    expect(() => jobCreateInputSchema.parse({
+      operation: 'pdf.watermark', inputFileIds: [id], options: { text: '', position: 'center', opacity: 0.25, rotation: 0 }
+    })).toThrow();
+    expect(() => jobCreateInputSchema.parse({
+      operation: 'pdf.watermark', inputFileIds: [id], options: { text: 'DRAFT', position: 'center', opacity: 1.1, rotation: 0 }
+    })).toThrow();
+    expect(() => jobCreateInputSchema.parse({
+      operation: 'pdf.watermark', inputFileIds: [id, id], options: { text: 'DRAFT' }
+    })).toThrow();
   });
 
   it('accepts compress.target_size defaults and validates a positive target', () => {

@@ -29,4 +29,18 @@ if (!libvipsVersion) {
   process.exit(1);
 }
 
-process.stdout.write(`Worker healthy on ${process.arch}; libvips ${libvipsVersion}\n`);
+const gotenbergUrl = process.env.GOTENBERG_URL;
+if (gotenbergUrl === undefined) {
+  process.stderr.write('Gotenberg healthcheck URL is missing\n');
+  process.exit(1);
+}
+
+try {
+  const response = await fetch(new URL('/health', gotenbergUrl), { signal: AbortSignal.timeout(3_000) });
+  response.body?.cancel();
+  if (!response.ok) throw new Error('unhealthy');
+  process.stdout.write(`Worker healthy on ${process.arch}; libvips ${libvipsVersion}\n`);
+} catch {
+  process.stderr.write('Gotenberg is unavailable\n');
+  process.exit(1);
+}

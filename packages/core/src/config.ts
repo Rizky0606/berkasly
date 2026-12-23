@@ -25,6 +25,7 @@ export const configSchema = z.object({
     'GOTENBERG_URL harus memakai skema http:// atau https://'
   ),
   HEIF_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
+  AVIF_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
   DATA_DIR: z.string().trim().min(1),
   WORK_DIR: z.string().trim().min(1),
   MIN_FREE_DISK_MB: POSITIVE_INTEGER,
