@@ -3,6 +3,7 @@
 import { useEffect, useState, type PointerEvent } from 'react';
 
 import { messages } from '../../messages/id';
+import { ChevronLeftIcon, ChevronRightIcon } from '../ui/Icons';
 import { clampComparisonPosition, imageFormatLabel } from './image-viewer-state';
 
 const sliderMessages = messages.job.imageViewer;
@@ -56,7 +57,16 @@ export default function BeforeAfterSlider({ original, result }: Readonly<BeforeA
   const ready = loaded.original && loaded.result;
   return (
     <section className="image-compare" aria-labelledby="image-compare-title">
-      <div className="image-viewer-heading"><div><p className="eyebrow">{sliderMessages.compareTitle}</p><h2 id="image-compare-title">{sliderMessages.compareHeading}</h2></div></div>
+      <div className="image-viewer-heading">
+        <div>
+          <p className="eyebrow">{sliderMessages.compareTitle}</p>
+          <h2 id="image-compare-title">{sliderMessages.compareHeading}</h2>
+        </div>
+        <span className="spec-pill image-compare-ratio" aria-hidden="true">
+          {sliderMessages.originalLabel} {Math.round(position)}% · {sliderMessages.resultLabel} {Math.round(100 - position)}%
+        </span>
+      </div>
+
       <div className="image-compare-stage" onPointerMove={onPointerMove}>
         {!ready && !failed && <p className="image-compare-state" role="status">{sliderMessages.loading}</p>}
         {failed && <p className="image-compare-state" role="alert">{sliderMessages.loadFailed}</p>}
@@ -65,9 +75,18 @@ export default function BeforeAfterSlider({ original, result }: Readonly<BeforeA
         <span className="image-compare-label image-compare-label-original">{sliderMessages.originalLabel}</span>
         <span className="image-compare-label image-compare-label-result">{sliderMessages.resultLabel}</span>
         <input className="image-compare-range" type="range" min="0" max="100" step="1" value={position} onChange={(event) => updatePosition(Number(event.target.value))} aria-label={sliderMessages.sliderLabel} aria-valuetext={`${sliderMessages.originalLabel} ${position}%, ${sliderMessages.resultLabel} ${100 - position}%`} />
-        <span className="image-compare-divider" style={{ left: `${position}%` }} aria-hidden="true" />
+        <span className="image-compare-divider" style={{ left: `${position}%` }} aria-hidden="true">
+          <span className="image-compare-handle">
+            <ChevronLeftIcon size={15} />
+            <ChevronRightIcon size={15} />
+          </span>
+        </span>
       </div>
-      <div className="image-compare-metadata"><ImageMeta image={original} label={sliderMessages.originalLabel} /><ImageMeta image={result} label={sliderMessages.resultLabel} /></div>
+
+      <div className="image-compare-metadata">
+        <ImageMeta image={original} label={sliderMessages.originalLabel} />
+        <ImageMeta image={result} label={sliderMessages.resultLabel} />
+      </div>
       <p className="image-viewer-help">{sliderMessages.sliderHint}</p>
     </section>
   );

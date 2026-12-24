@@ -299,7 +299,7 @@ export const messages = {
     failedTitle: 'Proses gagal',
     cancelledTitle: 'Proses dibatalkan',
     queuedDescription: 'Job menunggu giliran di antrean.',
-    runningHint: 'Sedang diproses di server. Halaman diperbarui otomatis — Anda tidak perlu memuat ulang.',
+    runningHint: 'Sedang diproses di server. Halaman diperbarui otomatis — jika tab tertutup, proses tetap lanjut dan bisa dibuka kembali lewat Riwayat.',
     runningLongHint: 'Proses memakan waktu lebih lama dari biasanya untuk file besar atau konversi kompleks. Worker masih aktif menunggu selesai.',
     elapsedLabel: (value: string) => `Waktu berjalan: ${value}`,
     indeterminateProgress: 'Progres pemrosesan sedang berjalan',

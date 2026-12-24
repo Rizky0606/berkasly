@@ -17,6 +17,7 @@ import {
   SlidersIcon
 } from '../ui/Icons';
 import { messages } from '../../messages/id';
+import { useBeforeUnload } from '../ui/use-before-unload';
 
 function initialOptions(tool: ToolDefinition): Record<string, unknown> {
   return Object.fromEntries(Object.entries(tool.options.properties).flatMap(([name, property]) => property.default === undefined ? [] : [[name, property.default]]));
@@ -87,6 +88,8 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pageOrderReady, setPageOrderReady] = useState(false);
+  const [redirectingToJob, setRedirectingToJob] = useState(false);
+  useBeforeUnload(!redirectingToJob && (submitting || uploadedFiles.length > 0));
   const onUploadedFilesChange = useCallback((files: UploadedFile[]) => {
     setUploadedFiles(files);
     if (tool.operation === 'pdf.reorder') setPageOrderReady(false);
@@ -114,6 +117,7 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) throw new Error(errorMessage(payload, messages.tool.submitFailed));
       if (typeof payload !== 'object' || payload === null || !('id' in payload) || typeof payload.id !== 'string') throw new Error(messages.tool.submitFailed);
+      setRedirectingToJob(true);
       router.push(`/jobs/${encodeURIComponent(payload.id)}`);
     } catch (caught: unknown) {
       setError(caught instanceof Error ? caught.message : messages.tool.submitFailed);

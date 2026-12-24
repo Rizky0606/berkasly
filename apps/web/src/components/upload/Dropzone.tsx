@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from 'react';
 
 import { messages } from '../../messages/id';
+import { useBeforeUnload } from '../ui/use-before-unload';
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -162,6 +163,9 @@ export default function Dropzone({
   const [items, setItems] = useState<UploadItem[]>([]);
   const [csrfToken, setCsrfToken] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+
+  const hasActiveUpload = items.some((item) => item.state === 'uploading' || item.state === 'pending');
+  useBeforeUnload(hasActiveUpload);
 
   useEffect(() => {
     if (onUploadedFilesChange === undefined) return;
