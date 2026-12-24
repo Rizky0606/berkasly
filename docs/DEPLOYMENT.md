@@ -20,7 +20,36 @@ docker --version && docker compose version
 
 ## 2. Akses & jaringan
 
-Produksi memakai **Tailscale-only** (ADR-0047). `APP_DOMAIN` adalah hostname MagicDNS/Tailscale dan `CADDY_BIND_IP` harus berisi alamat IPv4 dari `tailscale ip -4`. Compose mengikat Caddy langsung ke alamat tersebut, sehingga tidak ada listener Caddy pada IP publik.
+Akses produksi default tetap **Tailscale-only** (ADR-0047). Baseline memakai `CADDYFILE=./Caddyfile`, yang melayani `APP_DOMAIN`/`TAILSCALE_DOMAIN` dengan TLS internal dan redirect HTTPS Caddy; jangan ganti file ini untuk penggunaan biasa. Saat Cloudflare Tunnel diaktifkan, set `CADDYFILE=./Caddyfile.cloudflare` untuk menambahkan site publik HTTP-only tanpa mengubah konfigurasi privat. Set `APP_DOMAIN=berkasly.ojixx.my.id` untuk hostname publik dan `TAILSCALE_DOMAIN` ke hostname MagicDNS agar jalur privat tetap memakai hostname tersebut. Jika `TAILSCALE_DOMAIN` kosong, Compose memakai `APP_DOMAIN` sebagai fallback legacy. `CADDY_BIND_IP` tetap IPv4 dari `tailscale ip -4`; jangan gunakan alamat publik. Tunnel memakai koneksi outbound-only dari VPS.
+
+`APP_ADDITIONAL_ORIGINS` menerima origin HTTP(S) eksplisit dengan skema. Saat Tunnel aktif, `APP_DOMAIN=berkasly.ojixx.my.id` sudah mengizinkan origin publik `https://berkasly.ojixx.my.id`; jangan duplikasi origin itu pada allowlist tambahan. Isi `APP_ADDITIONAL_ORIGINS=https://servernic.tailaa8fc7.ts.net` untuk mengizinkan origin HTTPS Tailscale pada aplikasi publik yang sama (ganti nilai jika hostname MagicDNS berubah). Pada baseline Tailscale-only, biarkan kosong kecuali aplikasi perlu lebih dari satu origin. Jangan tambahkan origin lain tanpa kebutuhan yang disetujui.
+
+Cloudflare Tunnel membuat koneksi keluar dari VPS ke Cloudflare; jangan membuat A/AAAA DNS ke origin atau membuka inbound publik 80/443. Tetap pertahankan Tailscale untuk administrasi/jalur privat, autentikasi aplikasi, dan firewall host/cloud tanpa ingress publik 80/443. Profil Compose `cloudflare` bersifat opt-in. Pada konfigurasi Compose saat ini, hanya `cloudflared` yang terhubung ke `cloudflared-egress` untuk koneksi keluar dan ke `tunnel-origin`; `tunnel-origin` adalah network `internal` yang hanya menghubungkan `cloudflared` dengan Caddy. Caddy juga terhubung ke network aplikasi `internal`, bukan ke network egress. Network `cloudflared-egress` menyediakan konektivitas outbound bagi connector, tetapi bukan allowlist tujuan Cloudflare; pembatasan egress ke tujuan tertentu memerlukan kontrol tambahan. `cloudflared` tidak mem-publish port. Worker hanya ada pada network `internal`, `alert-link`, dan `renderer` yang semuanya internal, tanpa egress internet; pastikan Compose aktual tetap demikian. Simpan `CF_TUNNEL_TOKEN` hanya di `.env` host dengan permission terbatas atau secret store, jangan di repo, image, log, atau command history.
+
+Sebelum menjalankan profil Compose `cloudflare`, periksa `docker compose version` dan pastikan Docker Compose **v2.33.1 atau lebih baru**; konfigurasi memakai `gw_priority`, yang tidak didukung versi lebih lama. Hentikan aktivasi dan upgrade Compose bila versi kurang dari minimum, jangan mengandalkan profile yang bisa gagal atau mengabaikan konfigurasi gateway. Periksa subnet yang dipakai network `tunnel-origin` (`172.31.255.0/29`) tidak tumpang tindih dengan network Docker yang sudah ada (`docker network ls` lalu inspeksi subnet tiap network dengan `docker network inspect <nama>`); pilih/ubah subnet sebelum aktivasi bila ada overlap.
+
+Setelah preflight Compose/subnet lulus dan hanya setelah `CF_TUNNEL_TOKEN` disimpan di `.env` host dengan permission `0600` (gunakan editor aman atau secret manager; jangan ketik token sebagai argumen perintah, ekspor ke shell, atau masukkan ke command/history) serta Tunnel, DNS route, dan Access policy selesai dikonfigurasi di Dashboard, aktifkan connector secara eksplisit. Compose membaca nilai dari project `.env` untuk environment-backed secret; jangan gunakan `docker compose config --environment` saat token diatur karena output dapat membocorkan nilai secret.
+
+Urutan aktivasi (Compose tidak mengatur `depends_on` antara kedua service): jalankan Caddy dengan konfigurasi Tunnel yang dipilih, pastikan sehat, baru start connector:
+
+```bash
+docker compose -f docker-compose.yml up -d caddy
+docker compose -f docker-compose.yml ps caddy   # pastikan Caddy healthy sebelum lanjut
+docker compose -f docker-compose.yml --profile cloudflare up -d cloudflared
+```
+
+Untuk rollback ke baseline Tailscale-only, hentikan connector, pulihkan konfigurasi `.env`, lalu recreate Caddy:
+
+```bash
+docker compose -f docker-compose.yml --profile cloudflare stop cloudflared
+# Edit .env: CADDYFILE=./Caddyfile; APP_DOMAIN=<hostname-Tailscale> (bila perlu);
+# TAILSCALE_DOMAIN= kosong (fallback ke APP_DOMAIN).
+docker compose -f docker-compose.yml up -d caddy
+```
+
+Rollback ini mengembalikan Caddy ke konfigurasi TLS internal/auto-HTTPS Tailscale-only; jangan membuka ingress publik pada origin.
+
+Sebelum mengaktifkan hostname publik, operator harus membuat Tunnel di Cloudflare Dashboard, memasang token pada host, dan membuat Public Hostname/DNS route `berkasly.ojixx.my.id` ke `http://caddy:80` pada `tunnel-origin` (hostname service `caddy`, bukan public IP/port host). Biarkan field HTTP Host Header kosong/tidak diatur; Cloudflare mempertahankan hostname publik dari request pengunjung sehingga Caddy menerima host yang cocok dengan situs publik. Konfigurasikan Cloudflare Access default-deny dengan identity allowlist eksplisit untuk identitas/email owner saja, wajib MFA, dan pastikan tidak ada policy lain yang memberi akses lebih luas. Tunnel stack tidak aktif/siap melayani hostname sampai route/DNS dan policy Access dashboard dikonfigurasi; perubahan repo tidak mengklaim setup live. Tambahkan aturan cache bypass untuk seluruh aplikasi, API, dan file pengguna; konfigurasi WAF dan rate limits yang sesuai. Setelah setup, uji login/autentikasi dan upload file melalui hostname publik, termasuk verifikasi batas unggah Cloudflare sebelum rollout. Konfigurasi dashboard/DNS/Access bukan bagian repo dan belum dianggap sudah dilakukan. Cloudflare terminasi TLS di edge dan dapat melihat plaintext aplikasi/file; gunakan hanya jika menerima risiko trust ini. Paket/plan Cloudflare yang berlaku membatasi upload hingga 100 MiB; uji upload nyata mendekati dan melewati ambang di balik Cloudflare sebelum rollout karena batas proxy bisa berbeda dari limit aplikasi.
 
 Pasang dan autentikasi Tailscale pada VPS serta perangkat owner, lalu isi `.env`:
 
@@ -63,8 +92,13 @@ curl -fsS "https://${APP_DOMAIN}/api/health"
 ```bash
 git clone <repo> berkasly && cd berkasly
 cp .env.example .env
-# isi: APP_DOMAIN, POSTGRES_PASSWORD, SESSION_SECRET (openssl rand -hex 32),
+# Baseline: APP_DOMAIN=hostname Tailscale, TAILSCALE_DOMAIN kosong (fallback legacy ke APP_DOMAIN).
+# Baseline: CADDYFILE=./Caddyfile (Tailscale TLS saja; jangan ubah).
+# Tunnel opt-in: CADDYFILE=./Caddyfile.cloudflare, APP_DOMAIN=berkasly.ojixx.my.id,
+# TAILSCALE_DOMAIN=hostname MagicDNS, APP_ADDITIONAL_ORIGINS=https://<hostname-MagicDNS>.
+# isi nilai domain sesuai mode, POSTGRES_PASSWORD, SESSION_SECRET (openssl rand -hex 32),
 #      OWNER_EMAIL, OWNER_PASSWORD_HASH (argon2id; bungkus nilai dengan tanda kutip tunggal)
+# Baseline: APP_ADDITIONAL_ORIGINS kosong; Tunnel aktif: https://<hostname-MagicDNS>.
 bash infra/scripts/check-network.sh .env docker-compose.yml
 docker compose -f docker-compose.yml build
 docker compose -f docker-compose.yml up -d
@@ -72,7 +106,7 @@ docker compose -f docker-compose.yml run --rm web pnpm db:deploy
 docker compose -f docker-compose.yml ps        # semua harus healthy
 ```
 
-Produksi **tidak** memakai `docker-compose.override.yml` (itu hanya untuk dev lokal); selalu sertakan `-f docker-compose.yml`. Pada verifikasi M1-09 di VPS, overlay sementara dipakai hanya untuk build image font dan expose loopback benchmark; konfigurasi tersebut bukan konfigurasi produksi. Deployment M4-01 aktif di `/home/ubuntu/berkasly-m4-01` memakai `CADDY_BIND_IP=100.103.3.116` dan memetakan Caddy langsung ke `100.103.3.116:80/443`.
+Produksi **tidak** memakai `docker-compose.override.yml` (itu hanya untuk dev lokal); selalu sertakan `-f docker-compose.yml`. Pada verifikasi M1-09 di VPS, overlay sementara dipakai hanya untuk build image font dan expose loopback benchmark; konfigurasi tersebut bukan konfigurasi produksi. Deployment M4-01 aktif di `/home/ubuntu/berkasly-m4-01` memakai `CADDY_BIND_IP=100.103.3.116` dan memetakan Caddy langsung ke `100.103.3.116:80/443`. Untuk opsi Cloudflare Tunnel, gunakan konfigurasi deployment yang telah diperbarui dan preflight yang sesuai; jangan menyalakan Tunnel sebelum membuat DNS route dan Access policy di dashboard. Tetap jalankan seluruh migrasi, health checks, serta pengujian upload melalui hostname publik, termasuk file mendekati/di atas batas Cloudflare 100 MiB.
 
 Membuat hash password owner (contoh, di mesin dev):
 ```bash

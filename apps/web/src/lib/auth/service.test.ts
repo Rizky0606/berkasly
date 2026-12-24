@@ -203,4 +203,20 @@ describe('auth service', () => {
     expect(() => assertMutationProtection('http://localhost', 'localhost', token, null)).not.toThrow();
     expect(() => assertMutationProtection('https://attacker.example', 'localhost', token, null)).toThrow();
   });
+
+  it('allows only explicitly configured additional request origins', () => {
+    const allowedOrigin = 'https://files.tailnet.example';
+    const configuredOrigins = [allowedOrigin];
+
+    expect(() => assertMutationProtection(allowedOrigin, 'localhost', 'csrf-token', null, configuredOrigins)).not.toThrow();
+    for (const origin of [
+      'https://files.tailnet.example.evil.example',
+      'https://sub.files.tailnet.example',
+      'https://files.tailnet.example:8443',
+      'https://files.tailnet.example/path',
+      'http://files.tailnet.example'
+    ]) {
+      expect(() => assertMutationProtection(origin, 'localhost', 'csrf-token', null, configuredOrigins)).toThrow();
+    }
+  });
 });

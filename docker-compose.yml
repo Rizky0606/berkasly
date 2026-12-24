@@ -18,12 +18,17 @@ services:
       - "${CADDY_BIND_IP:?CADDY_BIND_IP must be the VPS Tailscale IPv4}:443:443"
     environment:
       APP_DOMAIN: ${APP_DOMAIN}
+      TAILSCALE_DOMAIN: ${TAILSCALE_DOMAIN:-${APP_DOMAIN}}
     user: "1000:1000"
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${CADDYFILE:-./Caddyfile}:/etc/caddy/Caddyfile:ro
+      - ./Caddyfile:/etc/caddy/Caddyfile.base:ro
       - caddy_data:/data
       - caddy_config:/config
-    networks: [edge, internal]
+    networks:
+      internal: {}
+      tunnel-origin:
+        ipv4_address: 172.31.255.3
     depends_on:
       web:
         condition: service_healthy
@@ -40,6 +45,25 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.10.4
+    profiles: ["cloudflare"]
+    restart: unless-stopped
+    command: ["tunnel", "run", "--token-file", "/run/secrets/cf_tunnel_token"]
+    secrets: [cf_tunnel_token]
+    networks:
+      tunnel-origin:
+        ipv4_address: 172.31.255.2
+      cloudflared-egress:
+        gw_priority: 1
+    user: "65532:65532"
+    mem_limit: 64m
+    cpus: 0.25
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 
   web:
     <<: *app-env
@@ -207,7 +231,14 @@ services:
     security_opt: ["no-new-privileges:true"]
 
 networks:
-  edge: {}                 # Caddy ↔ internet
+  # Private origin path; only Caddy and cloudflared join this network.
+  tunnel-origin:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.31.255.0/29
+  # The connector alone joins this normal network for outbound Cloudflare connectivity.
+  cloudflared-egress: {}
   alert-link:
     internal: true         # worker ↔ relay only; worker retains no outbound internet access
   alert-egress: {}         # only the Telegram relay uses outbound HTTPS
@@ -215,6 +246,10 @@ networks:
     internal: true         # tanpa akses keluar (worker tidak bisa menjangkau internet). Untuk M6 (AI provider) buat network egress terpisah khusus modul AI.
   renderer:
     internal: true         # hanya worker ↔ Gotenberg; Chromium tidak punya jalur egress.
+
+secrets:
+  cf_tunnel_token:
+    environment: CF_TUNNEL_TOKEN
 
 volumes:
   pgdata:

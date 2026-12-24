@@ -9,6 +9,44 @@ export const configSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   LOG_LEVEL: z.enum(['trace', 'debug', 'info', 'warn', 'error', 'fatal', 'silent']).default('info'),
   APP_DOMAIN: z.string().trim().min(1),
+  APP_ADDITIONAL_ORIGINS: z
+    .string()
+    .trim()
+    .default('')
+    .transform((value, context) => {
+      if (value === '') {
+        return [];
+      }
+      const origins: string[] = [];
+      const seen = new Set<string>();
+      for (const configuredOrigin of value.split(',').map((part) => part.trim())) {
+        let parsed: URL;
+        try {
+          parsed = new URL(configuredOrigin);
+        } catch {
+          context.addIssue({ code: 'custom', message: 'APP_ADDITIONAL_ORIGINS harus berisi origin valid' });
+          continue;
+        }
+        if (
+          (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+          parsed.username !== '' ||
+          parsed.password !== '' ||
+          configuredOrigin !== parsed.origin ||
+          configuredOrigin.includes('?') ||
+          configuredOrigin.includes('#')
+        ) {
+          context.addIssue({ code: 'custom', message: 'APP_ADDITIONAL_ORIGINS harus berisi origin valid' });
+          continue;
+        }
+        if (seen.has(parsed.origin)) {
+          context.addIssue({ code: 'custom', message: 'APP_ADDITIONAL_ORIGINS tidak boleh berisi duplikat' });
+          continue;
+        }
+        seen.add(parsed.origin);
+        origins.push(parsed.origin);
+      }
+      return origins;
+    }),
   POSTGRES_USER: z.string().trim().min(1),
   POSTGRES_PASSWORD: z.string().min(1),
   POSTGRES_DB: z.string().trim().min(1),

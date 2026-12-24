@@ -93,29 +93,54 @@ export function resetLoginRateLimitForTests(): void {
   accountAttempts.clear();
 }
 
-export function isOriginAllowed(origin: string | null, appDomain: string): boolean {
-  if (origin === null) {
-    return false;
+function parseRequestOrigin(origin: string): URL | null {
+  if (origin !== origin.trim()) {
+    return null;
   }
   try {
     const parsed = new URL(origin);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-      return false;
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      parsed.username !== '' ||
+      parsed.password !== '' ||
+      parsed.pathname !== '/' ||
+      origin !== parsed.origin ||
+      origin.includes('?') ||
+      origin.includes('#')
+    ) {
+      return null;
     }
-    const configured = appDomain.includes('://') ? new URL(appDomain) : null;
-    return configured === null
-      ? parsed.host === appDomain || parsed.hostname === appDomain
-      : parsed.origin === configured.origin;
+    return parsed;
   } catch {
+    return null;
+  }
+}
+
+export function isOriginAllowed(
+  origin: string | null,
+  appDomain: string,
+  additionalOrigins: readonly string[] = []
+): boolean {
+  if (origin === null) {
     return false;
   }
+  const parsed = parseRequestOrigin(origin);
+  if (parsed === null) {
+    return false;
+  }
+  const configured = appDomain.includes('://') ? parseRequestOrigin(appDomain) : null;
+  if (configured !== null) {
+    return parsed.origin === configured.origin || additionalOrigins.includes(parsed.origin);
+  }
+  return parsed.host === appDomain || parsed.hostname === appDomain || additionalOrigins.includes(parsed.origin);
 }
 
 export function assertMutationProtection(
   origin: string | null,
   appDomain: string,
   expectedCsrfToken: string,
-  receivedCsrfToken: string | null | undefined
+  receivedCsrfToken: string | null | undefined,
+  additionalOrigins: readonly string[] = []
 ): void {
   if (receivedCsrfToken !== null && receivedCsrfToken !== undefined) {
     if (tokensEqual(receivedCsrfToken, expectedCsrfToken)) {
@@ -123,7 +148,7 @@ export function assertMutationProtection(
     }
     throw new AppError(ErrorCode.FORBIDDEN, 'Permintaan tidak valid.');
   }
-  if (!isOriginAllowed(origin, appDomain)) {
+  if (!isOriginAllowed(origin, appDomain, additionalOrigins)) {
     throw new AppError(ErrorCode.FORBIDDEN, 'Permintaan tidak valid.');
   }
 }

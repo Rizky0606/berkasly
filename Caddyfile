@@ -1,8 +1,5 @@
-# Caddyfile — satu-satunya pintu masuk. APP_DOMAIN diisi dari environment (lihat docker-compose.yml).
-# Bila memakai Tailscale saja, ganti blok ini dengan hostname tailnet dan batasi listener (lihat docs/DEPLOYMENT.md §2).
-
-{$APP_DOMAIN} {
-	tls internal
+# Private Tailscale site configuration. Caddyfile.cloudflare imports this when Tunnel is enabled.
+(app) {
 	encode zstd gzip
 
 	# Klien mengunggah per file, jadi batas body = MAX_UPLOAD_MB + margin (sesuaikan dengan .env).
@@ -20,15 +17,20 @@
 		-Server
 	}
 
-	# Opsional — allowlist IP (aktifkan bila tidak memakai Tailscale/Cloudflare Access):
-	# @blocked not remote_ip 203.0.113.10/32
-	# respond @blocked 403
-
+	# Caddy canonicalizes this from the direct peer or the trusted cloudflared peer,
+	# never from an arbitrary internet-supplied X-Forwarded-For value.
 	reverse_proxy web:3000 {
+		header_up X-Forwarded-For {http.request.client_ip}
 		# Upload besar & preview PDF membutuhkan timeout yang cukup.
 		transport http {
 			read_timeout 300s
 			write_timeout 300s
 		}
 	}
+}
+
+# Private Tailscale hostname retains Caddy's internal TLS and automatic HTTP redirect.
+{$TAILSCALE_DOMAIN} {
+	tls internal
+	import app
 }

@@ -1,0 +1,16 @@
+# Cloudflare Tunnel variant: retain the private TLS site and add an exact HTTP-only public origin.
+# The base file is mounted at /etc/caddy/Caddyfile.base by Compose.
+{
+	servers {
+		trusted_proxies static 172.31.255.2/32
+		trusted_proxies_strict
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
+import /etc/caddy/Caddyfile.base
+
+# Public hostname: cloudflared reaches this exact HTTP-only site on the private tunnel network.
+http://{$APP_DOMAIN}:80 {
+	import app
+}

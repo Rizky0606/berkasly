@@ -57,6 +57,38 @@ describe('loadConfig', () => {
     expect(config.SHARP_CONCURRENCY).toBe(2);
     expect(config.SHARP_CACHE_MEMORY_MB).toBe(100);
     expect(config.ALERT_WEBHOOK_TOKEN).toBe('');
+    expect(config.APP_ADDITIONAL_ORIGINS).toEqual([]);
+  });
+
+  it('parses explicitly configured additional origins', () => {
+    expect(loadConfig({
+      ...VALID_ENV,
+      APP_ADDITIONAL_ORIGINS: ' https://files.tailnet.example , https://berkasly.example.com '
+    }).APP_ADDITIONAL_ORIGINS).toEqual([
+      'https://files.tailnet.example',
+      'https://berkasly.example.com'
+    ]);
+  });
+
+  it.each([
+    'https://files.tailnet.example/',
+    'https://files.tailnet.example/path',
+    'https://user:password@files.tailnet.example',
+    'ftp://files.tailnet.example',
+    'https://files.tailnet.example?next=/login',
+    'https://files.tailnet.example#section',
+    'https://files.tailnet.example,https://files.tailnet.example'
+  ])('rejects malformed or duplicate additional origins without exposing values: %s', (origins) => {
+    try {
+      loadConfig({ ...VALID_ENV, APP_ADDITIONAL_ORIGINS: origins });
+      expect.fail('loadConfig should reject invalid additional origins');
+    } catch (error) {
+      expect(isAppError(error)).toBe(true);
+      if (!isAppError(error)) throw error;
+      expect(error.code).toBe(ErrorCode.VALIDATION_FAILED);
+      expect(error.message).toContain('APP_ADDITIONAL_ORIGINS');
+      expect(error.message).not.toContain(origins);
+    }
   });
 
   it('uses safe defaults for optional runtime settings', () => {

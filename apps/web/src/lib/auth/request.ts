@@ -35,7 +35,8 @@ export function requireMutationProtection(
     request.headers.get('origin'),
     config.APP_DOMAIN,
     csrfTokenForSession(sessionToken, config.SESSION_SECRET),
-    request.headers.get('x-csrf-token')
+    request.headers.get('x-csrf-token'),
+    config.APP_ADDITIONAL_ORIGINS
   );
 }
 
