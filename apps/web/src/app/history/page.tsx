@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import AppShell from '../../components/layout/AppShell';
+import ConfirmDialog from '../../components/ui/ConfirmDialog';
 import {
   ChevronDownIcon,
   ClockIcon,
@@ -107,6 +108,8 @@ export default function HistoryPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const [deleteTarget, setDeleteTarget] = useState<{ jobIds: string[]; label?: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async (next = false, nextCursor?: string | null) => {
     setLoading(true);
@@ -161,8 +164,14 @@ export default function HistoryPage() {
     }
   };
 
-  const remove = async (jobIds: string[]) => {
-    if (!window.confirm(jobIds.length === 1 ? historyMessages.deleteConfirm : historyMessages.bulkDeleteConfirm)) return;
+  const requestRemove = (jobIds: string[], label?: string) => {
+    setDeleteTarget({ jobIds, label });
+  };
+
+  const confirmRemove = async () => {
+    if (deleteTarget === null || deleting) return;
+    const { jobIds } = deleteTarget;
+    setDeleting(true);
     try {
       const token = await csrfToken();
       const response = jobIds.length === 1
@@ -174,9 +183,13 @@ export default function HistoryPage() {
         });
       if (!response.ok) throw new Error(historyMessages.errorDescription);
       setJobs((items) => items.filter((job) => !jobIds.includes(job.id)));
-      setSelected([]);
+      setSelected((items) => items.filter((id) => !jobIds.includes(id)));
+      setDeleteTarget(null);
     } catch {
+      setDeleteTarget(null);
       setError(true);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -361,7 +374,7 @@ export default function HistoryPage() {
                             type="button"
                             aria-label={`${historyMessages.delete} ${opLabel}`}
                             title={historyMessages.delete}
-                            onClick={() => void remove([job.id])}
+                            onClick={() => requestRemove([job.id], primaryFile ? `${opLabel} · ${primaryFile.name}` : opLabel)}
                           >
                             <TrashIcon size={16} />
                           </button>
@@ -395,13 +408,31 @@ export default function HistoryPage() {
           <button
             className="button-quiet button-danger-ghost"
             type="button"
-            onClick={() => void remove(selected)}
+            onClick={() => requestRemove(selected, historyMessages.selectedCount(selected.length))}
           >
             <TrashIcon size={15} />
             <span>{historyMessages.deleteSelectedShort}</span>
           </button>
         </div>
       )}
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title={deleteTarget === null || deleteTarget.jobIds.length === 1
+          ? historyMessages.deleteConfirmTitle
+          : historyMessages.bulkDeleteConfirmTitle(deleteTarget.jobIds.length)}
+        description={deleteTarget === null || deleteTarget.jobIds.length === 1
+          ? historyMessages.deleteConfirm
+          : historyMessages.bulkDeleteConfirm}
+        detail={deleteTarget?.label}
+        confirmLabel={historyMessages.delete}
+        cancelLabel={historyMessages.cancelDelete}
+        busy={deleting}
+        busyLabel={historyMessages.deleting}
+        tone="danger"
+        onConfirm={() => void confirmRemove()}
+        onCancel={() => { if (!deleting) setDeleteTarget(null); }}
+      />
     </AppShell>
   );
 }
