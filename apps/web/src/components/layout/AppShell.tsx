@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 
 import { messages } from '../../messages/id';
 import {
@@ -19,12 +19,72 @@ export type ThemePreference = 'light' | 'dark';
 
 const shellMessages = messages.shell;
 
+interface ViewTransitionLike {
+  ready: Promise<void>;
+  finished: Promise<void>;
+}
+
+type DocumentWithViewTransition = Document & {
+  startViewTransition?: (update: () => void) => ViewTransitionLike;
+};
+
+let themeFallbackTimer: number | undefined;
+let activeThemeTransitionId = 0;
+
 function setDocumentTheme(theme: ThemePreference | null): void {
   if (theme === null) {
     document.documentElement.removeAttribute('data-theme');
     return;
   }
   document.documentElement.dataset.theme = theme;
+}
+
+function animateThemeChange(nextTheme: ThemePreference, originX: number, originY: number, apply: () => void): void {
+  const prefersReducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+  if (prefersReducedMotion) {
+    apply();
+    setDocumentTheme(nextTheme);
+    return;
+  }
+
+  const root = document.documentElement;
+  const doc = document as DocumentWithViewTransition;
+
+  if (typeof doc.startViewTransition === 'function') {
+    const endRadius = Math.hypot(
+      Math.max(originX, window.innerWidth - originX),
+      Math.max(originY, window.innerHeight - originY)
+    );
+    root.style.setProperty('--theme-transition-x', `${originX}px`);
+    root.style.setProperty('--theme-transition-y', `${originY}px`);
+    root.style.setProperty('--theme-transition-radius', `${endRadius}px`);
+    const transitionId = ++activeThemeTransitionId;
+    root.dataset.themeTransition = 'reveal';
+
+    const transition = doc.startViewTransition(() => {
+      apply();
+      setDocumentTheme(nextTheme);
+    });
+
+    void transition.finished
+      .catch(() => undefined)
+      .finally(() => {
+        if (activeThemeTransitionId === transitionId) {
+          delete root.dataset.themeTransition;
+        }
+      });
+    return;
+  }
+
+  // Fallback crossfade for browsers without View Transitions API.
+  root.dataset.themeTransition = 'fade';
+  apply();
+  setDocumentTheme(nextTheme);
+  if (themeFallbackTimer !== undefined) window.clearTimeout(themeFallbackTimer);
+  themeFallbackTimer = window.setTimeout(() => {
+    delete root.dataset.themeTransition;
+    themeFallbackTimer = undefined;
+  }, 360);
 }
 
 function ThemeButton({ compact = false }: Readonly<{ compact?: boolean }>) {
@@ -38,11 +98,15 @@ function ThemeButton({ compact = false }: Readonly<{ compact?: boolean }>) {
     }
   }, []);
 
-  function toggleTheme(): void {
+  function toggleTheme(event: MouseEvent<HTMLButtonElement>): void {
     const nextTheme: ThemePreference = theme === 'light' ? 'dark' : 'light';
-    setTheme(nextTheme);
     window.localStorage.setItem('berkasly-theme', nextTheme);
-    setDocumentTheme(nextTheme);
+    const rect = event.currentTarget.getBoundingClientRect();
+    const originX = rect.left + rect.width / 2;
+    const originY = rect.top + rect.height / 2;
+    animateThemeChange(nextTheme, originX, originY, () => {
+      setTheme(nextTheme);
+    });
   }
 
   const label = theme === 'light' ? shellMessages.theme.toDark : shellMessages.theme.toLight;
@@ -54,7 +118,9 @@ function ThemeButton({ compact = false }: Readonly<{ compact?: boolean }>) {
       aria-label={label}
       title={label}
     >
-      {theme === 'light' ? <MoonIcon size={18} /> : <SunIcon size={18} />}
+      <span key={theme} className="theme-icon-swap" aria-hidden="true">
+        {theme === 'light' ? <MoonIcon size={18} /> : <SunIcon size={18} />}
+      </span>
     </button>
   );
 }
