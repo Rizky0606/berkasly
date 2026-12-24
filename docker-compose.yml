@@ -253,7 +253,8 @@ networks:
 
 secrets:
   cf_tunnel_token:
-    environment: CF_TUNNEL_TOKEN
+    # Read-only containers in Compose v5 require file-backed secrets instead of environment secrets.
+    file: ${CF_TUNNEL_TOKEN_FILE:-./.cf_tunnel_token}
 
 volumes:
   pgdata:

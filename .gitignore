@@ -7,6 +7,7 @@ node_modules/
 .env.*
 !.env.example
 .telegram-relay.env
+.cf_tunnel_token
 data/
 
 # Build and test artifacts
