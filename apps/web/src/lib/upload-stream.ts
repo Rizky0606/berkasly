@@ -9,6 +9,8 @@ import {
   MAX_MAGIC_SCAN_BYTES,
   createStorageKey,
   detectMagicBytesFromParts,
+  detectOfficeTypeFromEntrySlice,
+  findOoxmlContentTypesEntryFromParts,
   inspectFile,
   type LocalStorageDriver
 } from '@berkasly/core';
@@ -51,6 +53,20 @@ function readableRequest(request: Request): Readable {
   return Readable.fromWeb(request.body as unknown as WebReadableStream<Uint8Array>);
 }
 
+async function readStorageSlice(
+  storage: LocalStorageDriver,
+  storageKey: string,
+  start: number,
+  end: number
+): Promise<Buffer> {
+  const source = await storage.getStream(storageKey, { start, end });
+  const chunks: Buffer[] = [];
+  for await (const chunk of source) {
+    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+
 async function inspectStoredFile(
   storage: LocalStorageDriver,
   storageKey: string,
@@ -61,26 +77,36 @@ async function inspectStoredFile(
     inspectFile(new Uint8Array(), { maxBytes });
   }
   const scanBytes = Math.min(sizeBytes, MAX_MAGIC_SCAN_BYTES);
-  const source = await storage.getStream(storageKey, { start: 0, end: scanBytes - 1 });
-  const chunks: Buffer[] = [];
-  for await (const chunk of source) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  const bytes = await readStorageSlice(storage, storageKey, 0, scanBytes - 1);
+  if (sizeBytes <= MAX_MAGIC_SCAN_BYTES) {
+    const detected = inspectFile(bytes, { maxBytes });
+    return { mime: detected.mime, extension: detected.extension };
   }
-  const bytes = Buffer.concat(chunks);
-  const tailStart = sizeBytes > scanBytes ? Math.max(0, sizeBytes - MAX_MAGIC_SCAN_BYTES) : sizeBytes;
-  const tailStream = tailStart < sizeBytes ? await storage.getStream(storageKey, {
-    start: tailStart,
-    end: sizeBytes - 1
-  }) : undefined;
-  const tailChunks: Buffer[] = [];
-  if (tailStream !== undefined) {
-    for await (const chunk of tailStream) {
-      tailChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+  const tailStart = Math.max(0, sizeBytes - MAX_MAGIC_SCAN_BYTES);
+  const tail = tailStart < sizeBytes ? await readStorageSlice(storage, storageKey, tailStart, sizeBytes - 1) : Buffer.alloc(0);
+  let detected = detectMagicBytesFromParts(bytes, tail, sizeBytes);
+  // Large OOXML files (e.g. image-heavy DOCX > 2 MB) may store [Content_Types].xml outside both
+  // prefix and tail slices; fetch only that bounded entry directly from its central-directory offset.
+  if (detected.mime === 'application/zip') {
+    const entry = findOoxmlContentTypesEntryFromParts(tail, sizeBytes);
+    if (
+      entry !== null &&
+      entry.compressedSize <= MAX_MAGIC_SCAN_BYTES &&
+      entry.uncompressedSize <= MAX_MAGIC_SCAN_BYTES &&
+      entry.localHeaderOffset >= 0 &&
+      entry.localHeaderOffset + 30 <= sizeBytes
+    ) {
+      const localHeader = await readStorageSlice(storage, storageKey, entry.localHeaderOffset, entry.localHeaderOffset + 29);
+      const nameLength = localHeader.readUInt16LE(26);
+      const extraLength = localHeader.readUInt16LE(28);
+      const entryEnd = entry.localHeaderOffset + 30 + nameLength + extraLength + entry.compressedSize;
+      if (entryEnd <= sizeBytes && entryEnd - entry.localHeaderOffset <= MAX_MAGIC_SCAN_BYTES + 65_536) {
+        const entrySlice = await readStorageSlice(storage, storageKey, entry.localHeaderOffset, entryEnd - 1);
+        const office = detectOfficeTypeFromEntrySlice(entrySlice, entry, entry.localHeaderOffset);
+        if (office !== null) detected = office;
+      }
     }
   }
-  const detected = sizeBytes <= MAX_MAGIC_SCAN_BYTES
-    ? inspectFile(bytes, { maxBytes })
-    : { ...detectMagicBytesFromParts(bytes, Buffer.concat(tailChunks), sizeBytes), sizeBytes };
   return { mime: detected.mime, extension: detected.extension };
 }
 

@@ -73,7 +73,77 @@ function multipart(parts: Array<{ name: string; filename: string; body: Buffer }
   });
 }
 
+function largeDocxArchive(position: 'prefix' | 'middle' | 'tail'): Buffer {
+  const paddingSize = 2 * 1024 * 1024 + 256;
+  const makeStoredEntry = (entryName: string, data: Buffer): { local: Buffer; name: Buffer; size: number } => {
+    const name = Buffer.from(entryName, 'utf8');
+    const local = Buffer.alloc(30 + name.byteLength + data.byteLength);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(data.byteLength, 18);
+    local.writeUInt32LE(data.byteLength, 22);
+    local.writeUInt16LE(name.byteLength, 26);
+    name.copy(local, 30);
+    data.copy(local, 30 + name.byteLength);
+    return { local, name, size: data.byteLength };
+  };
+
+  const ctXml = Buffer.from('<Types><Override ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  const ct = makeStoredEntry('[Content_Types].xml', ctXml);
+  const padA = makeStoredEntry('word/media/image1.png', Buffer.alloc(paddingSize));
+  const padB = makeStoredEntry('word/media/image2.png', Buffer.alloc(paddingSize));
+
+  const ordered = position === 'prefix'
+    ? [ct, padA]
+    : position === 'middle'
+      ? [padA, ct, padB]
+      : [padA, ct];
+
+  let offset = 0;
+  const locals: Buffer[] = [];
+  const centrals: Buffer[] = [];
+  for (const item of ordered) {
+    const central = Buffer.alloc(46 + item.name.byteLength);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(item.size, 20);
+    central.writeUInt32LE(item.size, 24);
+    central.writeUInt16LE(item.name.byteLength, 28);
+    central.writeUInt32LE(offset, 42);
+    item.name.copy(central, 46);
+    locals.push(item.local);
+    centrals.push(central);
+    offset += item.local.byteLength;
+  }
+
+  const centralBuf = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(ordered.length, 8);
+  end.writeUInt16LE(ordered.length, 10);
+  end.writeUInt32LE(centralBuf.byteLength, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, centralBuf, end]);
+}
+
 describe('parseUploadStream', () => {
+  it.each(['prefix', 'middle', 'tail'] as const)('detects a large DOCX when [Content_Types].xml is in the %s', async (position) => {
+    const root = await mkdtemp(join(tmpdir(), 'berkasly-upload-docx-'));
+    try {
+      const archive = largeDocxArchive(position);
+      const [part] = await parseUploadStream(multipart([{ name: 'files', filename: 'hasil.docx', body: archive }]), {
+        maxBytes: 10 * 1024 * 1024,
+        maxFiles: 1,
+        storage: new LocalStorageDriver(root)
+      });
+      expect(part?.mime).toBe('application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+      expect(part?.extension).toBe('docx');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('detects ODT when its ZIP directory is beyond the magic prefix limit', async () => {
     const root = await mkdtemp(join(tmpdir(), 'berkasly-upload-'));
     try {

@@ -96,6 +96,67 @@ describe('detectMagicBytes', () => {
     expect(detectMagicBytes(Buffer.from('This is ordinary text with <b>inline markup</b>.', 'utf8')).type).toBe(FileType.TXT);
   });
 
+  it('detects a large DOCX when [Content_Types].xml is in the prefix or in the tail', () => {
+    const contentTypesXml = Buffer.from('<Types><Override ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+    const ctName = Buffer.from('[Content_Types].xml', 'utf8');
+    const compressed = deflateRawSync(contentTypesXml);
+    const local = Buffer.alloc(30 + ctName.length + compressed.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(8, 8);
+    local.writeUInt32LE(compressed.byteLength, 18);
+    local.writeUInt32LE(contentTypesXml.byteLength, 22);
+    local.writeUInt16LE(ctName.byteLength, 26);
+    ctName.copy(local, 30);
+    compressed.copy(local, 30 + ctName.byteLength);
+
+    const buildArchive = (ctBeforePadding: boolean): Buffer => {
+      const paddingSize = MAX_MAGIC_SCAN_BYTES + 128;
+      const padName = Buffer.from('word/media/image1.png', 'utf8');
+      const padLocal = Buffer.alloc(30 + padName.length + paddingSize);
+      padLocal.writeUInt32LE(0x04034b50, 0);
+      padLocal.writeUInt16LE(20, 4);
+      padLocal.writeUInt32LE(paddingSize, 18);
+      padLocal.writeUInt32LE(paddingSize, 22);
+      padLocal.writeUInt16LE(padName.byteLength, 26);
+      padName.copy(padLocal, 30);
+
+      const ctOffset = ctBeforePadding ? 0 : padLocal.byteLength;
+      const body = ctBeforePadding ? Buffer.concat([local, padLocal]) : Buffer.concat([padLocal, local]);
+
+      const central = Buffer.alloc(46 + ctName.length);
+      central.writeUInt32LE(0x02014b50, 0);
+      central.writeUInt16LE(20, 4);
+      central.writeUInt16LE(20, 6);
+      central.writeUInt16LE(8, 10);
+      central.writeUInt32LE(compressed.byteLength, 20);
+      central.writeUInt32LE(contentTypesXml.byteLength, 24);
+      central.writeUInt16LE(ctName.byteLength, 28);
+      central.writeUInt32LE(ctOffset, 42);
+      ctName.copy(central, 46);
+
+      const end = Buffer.alloc(22);
+      end.writeUInt32LE(0x06054b50, 0);
+      end.writeUInt16LE(1, 8);
+      end.writeUInt16LE(1, 10);
+      end.writeUInt32LE(central.byteLength, 12);
+      end.writeUInt32LE(body.byteLength, 16);
+      return Buffer.concat([body, central, end]);
+    };
+
+    for (const ctBeforePadding of [true, false]) {
+      const largeDocx = buildArchive(ctBeforePadding);
+      expect(detectMagicBytesFromParts(
+        largeDocx.subarray(0, MAX_MAGIC_SCAN_BYTES),
+        largeDocx.subarray(-MAX_MAGIC_SCAN_BYTES),
+        largeDocx.byteLength
+      )).toMatchObject({
+        type: FileType.DOCX,
+        mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      });
+    }
+  });
+
   it('detects an ODT when its central directory is beyond the bounded prefix', () => {
     const archive = localZipEntry('mimetype', Buffer.from('application/vnd.oasis.opendocument.text'), 0);
     const localEnd = 30 + Buffer.byteLength('mimetype') + Buffer.byteLength('application/vnd.oasis.opendocument.text');

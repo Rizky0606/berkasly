@@ -133,7 +133,7 @@ function readUint32(bytes: Uint8Array, offset: number): number | null {
     | ((bytes[offset + 3] ?? 0) * 0x1000000);
 }
 
-interface ZipEntry {
+export interface ZipEntry {
   name: string;
   compressedSize: number;
   uncompressedSize: number;
@@ -200,19 +200,23 @@ function readZipEntryFromParts(
   return readZipEntry(tail, expectedName, tailStart);
 }
 
-function readZipEntryData(bytes: Uint8Array, entry: ZipEntry): Uint8Array | null {
+function readZipEntryData(bytes: Uint8Array, entry: ZipEntry, baseOffset = 0): Uint8Array | null {
   if (entry.uncompressedSize > ZIP_MAX_SCAN_BYTES || entry.compressedSize > ZIP_MAX_SCAN_BYTES) {
     return null;
   }
-  if (!startsWithBytes(bytes, [0x50, 0x4b, 0x03, 0x04], entry.localHeaderOffset)) {
+  const localOffset = entry.localHeaderOffset - baseOffset;
+  if (localOffset < 0 || localOffset + 30 > bytes.length) {
     return null;
   }
-  const nameLength = readUint16(bytes, entry.localHeaderOffset + 26);
-  const extraLength = readUint16(bytes, entry.localHeaderOffset + 28);
+  if (!startsWithBytes(bytes, [0x50, 0x4b, 0x03, 0x04], localOffset)) {
+    return null;
+  }
+  const nameLength = readUint16(bytes, localOffset + 26);
+  const extraLength = readUint16(bytes, localOffset + 28);
   if (nameLength === null || extraLength === null) {
     return null;
   }
-  const dataStart = entry.localHeaderOffset + 30 + nameLength + extraLength;
+  const dataStart = localOffset + 30 + nameLength + extraLength;
   const dataEnd = dataStart + entry.compressedSize;
   if (dataStart < 0 || dataEnd > bytes.length) {
     return null;
@@ -227,6 +231,35 @@ function readZipEntryData(bytes: Uint8Array, entry: ZipEntry): Uint8Array | null
     }
   } catch {
     return null;
+  }
+  return null;
+}
+
+export function findOoxmlContentTypesEntryFromParts(tailInput: Uint8Array, totalSize: number): ZipEntry | null {
+  const tail = tailInput instanceof Uint8Array ? tailInput : new Uint8Array(tailInput);
+  return readZipEntryFromParts(tail, totalSize, OOXML_CONTENT_TYPES_PATH);
+}
+
+export function detectOfficeTypeFromEntrySlice(
+  bytesInput: Uint8Array,
+  entry: ZipEntry,
+  baseOffset = 0
+): DetectedFile | null {
+  const bytes = bytesInput instanceof Uint8Array ? bytesInput : new Uint8Array(bytesInput);
+  const contentTypes = readZipEntryData(bytes, entry, baseOffset);
+  if (contentTypes === null) {
+    return null;
+  }
+  let xml: string;
+  try {
+    xml = new TextDecoder('utf-8', { fatal: true }).decode(contentTypes);
+  } catch {
+    return null;
+  }
+  for (const [type, contentType] of Object.entries(OOXML_CONTENT_TYPES) as [OoxmlType, string][]) {
+    if (xml.includes(contentType)) {
+      return detected(type);
+    }
   }
   return null;
 }
@@ -384,6 +417,14 @@ export function detectMagicBytesFromParts(prefixInput: Uint8Array, tailInput: Ui
   }
   const known = detectKnownPrefix(prefix);
   if (known?.type === FileType.ZIP) {
+    const ooxmlEntry = readZipEntryFromParts(tail, totalSize, OOXML_CONTENT_TYPES_PATH);
+    if (ooxmlEntry !== null) {
+      const fromPrefix = detectOfficeTypeFromEntrySlice(prefix, ooxmlEntry, 0);
+      if (fromPrefix !== null) return fromPrefix;
+      const tailStart = totalSize > tail.byteLength ? totalSize - tail.byteLength : 0;
+      const fromTail = detectOfficeTypeFromEntrySlice(tail, ooxmlEntry, tailStart);
+      if (fromTail !== null) return fromTail;
+    }
     const entry = readZipEntryFromParts(tail, totalSize, ODF_MIMETYPE_PATH);
     return detected(detectOpenDocumentType(prefix, entry) ?? FileType.ZIP);
   }
