@@ -1,38 +1,47 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 
 import type { ToolDefinition } from '@berkasly/core';
 import AppShell from '../components/layout/AppShell';
-import Dropzone, {
-  formatFileSize,
-  type DropzoneQueueActions,
-  type UploadItem
-} from '../components/upload/Dropzone';
 import {
-  AlertCircleIcon,
   ArchiveIcon,
   ArrowRightIcon,
-  CheckCircleIcon,
+  ChevronRightIcon,
   CompressIcon,
   FileDocIcon,
   FilePdfIcon,
+  HistoryIcon,
   ImageIcon,
   LockIcon,
   MergeIcon,
-  QueueIcon,
+  RefreshIcon,
   ReorderIcon,
   SearchIcon,
   SlidersIcon,
   SwapIcon,
-  TableIcon,
-  UploadCloudIcon
+  TableIcon
 } from '../components/ui/Icons';
 import { messages } from '../messages/id';
 
 type CatalogState = 'loading' | 'empty' | 'error' | 'ready';
+type RecentState = 'loading' | 'empty' | 'error' | 'ready';
+type RecentJobFile = { id: string; name: string };
+type RecentJob = {
+  id: string;
+  operation: string;
+  status: string;
+  queuedAt: string;
+  inputs: RecentJobFile[];
+  outputs: RecentJobFile[];
+};
+
 const homeMessages = messages.home;
+const historyMessages = messages.history;
+const RECENT_JOBS_LIMIT = 4;
+const RECENT_POLL_INTERVAL_MS = 4000;
+const QUICK_TOOL_SLUGS = ['compress-pdf', 'word-to-pdf', 'compress-image', 'merge-pdf'] as const;
 type Category = keyof typeof homeMessages.categoryDescription;
 type FilterCategory = 'all' | Category;
 
@@ -85,15 +94,54 @@ function ToolIcon({ tool }: Readonly<{ tool: ToolDefinition }>) {
   return <span className={toneClass}>{icon}</span>;
 }
 
-function QueueFileIcon({ file }: Readonly<{ file: File }>) {
-  const lower = file.name.toLowerCase();
-  if (file.type === 'application/pdf' || lower.endsWith('.pdf')) {
-    return <span className="icon-box icon-box-sm icon-box-teal"><FilePdfIcon size={18} /></span>;
-  }
-  if (file.type.startsWith('image/') || /\.(png|jpe?g|webp|heic|heif|gif|svg)$/i.test(lower)) {
-    return <span className="icon-box icon-box-sm icon-box-error"><ImageIcon size={18} /></span>;
-  }
-  return <span className="icon-box icon-box-sm icon-box-peach"><FileDocIcon size={18} /></span>;
+function operationLabel(operation: string): string {
+  const ops = historyMessages.operations as Record<string, string>;
+  return ops[operation] ?? operation;
+}
+
+function statusLabel(status: string): string {
+  const statuses = historyMessages.statuses as Record<string, string>;
+  return statuses[status] ?? status;
+}
+
+function statusPillClass(status: string): string {
+  if (status === 'COMPLETED') return 'status-pill status-pill-teal';
+  if (status === 'FAILED' || status === 'CANCELLED') return 'status-pill status-pill-error';
+  return 'status-pill status-pill-peach';
+}
+
+function relativeTimeLabel(isoDate: string): string {
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return '';
+  const diffMs = Date.now() - date.getTime();
+  const diffMin = Math.floor(diffMs / 60_000);
+  if (diffMin < 1) return historyMessages.justNow;
+  if (diffMin < 60) return historyMessages.minutesAgo(diffMin);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  const timeStr = date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  if (date >= today) return timeStr;
+  if (date >= yesterday) return historyMessages.yesterdayAt(timeStr);
+  const days = Math.max(2, Math.floor(diffMs / 86_400_000));
+  return historyMessages.daysAgo(days);
+}
+
+function RecentJobIcon({ operation, status }: Readonly<{ operation: string; status: string }>) {
+  const isError = status === 'FAILED' || status === 'CANCELLED';
+  const isActive = status === 'RUNNING' || status === 'QUEUED';
+  const toneClass = isError
+    ? 'icon-box icon-box-sm icon-box-error'
+    : isActive
+      ? 'icon-box icon-box-sm icon-box-peach'
+      : 'icon-box icon-box-sm icon-box-teal';
+
+  if (operation.startsWith('image.')) return <span className={toneClass}><ImageIcon size={18} /></span>;
+  if (operation === 'pdf.merge') return <span className={toneClass}><MergeIcon size={18} /></span>;
+  if (operation === 'pdf.compress' || operation === 'compress.target_size') return <span className={toneClass}><CompressIcon size={18} /></span>;
+  if (operation.startsWith('pdf.')) return <span className={toneClass}><FilePdfIcon size={18} /></span>;
+  return <span className={toneClass}><FileDocIcon size={18} /></span>;
 }
 
 function CatalogPlaceholder({ state, onRetry }: Readonly<{ state: CatalogState; onRetry: () => void }>) {
@@ -131,12 +179,43 @@ export default function HomePage() {
   const [tools, setTools] = useState<ToolDefinition[]>([]);
   const [query, setQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<FilterCategory>('all');
-  const [queueItems, setQueueItems] = useState<UploadItem[]>([]);
-  const [queueActions, setQueueActions] = useState<DropzoneQueueActions | null>(null);
+  const [recentState, setRecentState] = useState<RecentState>('loading');
+  const [recentJobs, setRecentJobs] = useState<RecentJob[]>([]);
+  const [refreshingRecent, setRefreshingRecent] = useState(false);
+  const recentAbortRef = useRef<AbortController | null>(null);
 
-  const handleItemsChange = useCallback((items: UploadItem[], actions: DropzoneQueueActions) => {
-    setQueueItems(items);
-    setQueueActions(actions);
+  const loadRecentJobs = useCallback(async (silent = false) => {
+    recentAbortRef.current?.abort();
+    const controller = new AbortController();
+    recentAbortRef.current = controller;
+    if (!silent) setRecentState((prev) => (prev === 'ready' ? 'ready' : 'loading'));
+    setRefreshingRecent(true);
+    try {
+      const response = await fetch(`/api/jobs?limit=${RECENT_JOBS_LIMIT}`, {
+        cache: 'no-store',
+        signal: controller.signal
+      });
+      const payload: unknown = await response.json().catch(() => null);
+      if (
+        !response.ok ||
+        typeof payload !== 'object' ||
+        payload === null ||
+        !('jobs' in payload) ||
+        !Array.isArray(payload.jobs)
+      ) {
+        throw new Error('recent-jobs');
+      }
+      const nextJobs = payload.jobs as RecentJob[];
+      setRecentJobs(nextJobs);
+      setRecentState(nextJobs.length === 0 ? 'empty' : 'ready');
+    } catch (error: unknown) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      setRecentState('error');
+    } finally {
+      if (recentAbortRef.current === controller) {
+        setRefreshingRecent(false);
+      }
+    }
   }, []);
 
   function loadCatalog(): () => void {
@@ -161,11 +240,40 @@ export default function HomePage() {
 
   useEffect(() => loadCatalog(), []);
 
+  useEffect(() => {
+    void loadRecentJobs();
+    return () => recentAbortRef.current?.abort();
+  }, [loadRecentJobs]);
+
+  const hasActiveRecentJob = recentJobs.some((job) => job.status === 'QUEUED' || job.status === 'RUNNING');
+
+  useEffect(() => {
+    if (!hasActiveRecentJob) return;
+    const timer = window.setInterval(() => {
+      void loadRecentJobs(true);
+    }, RECENT_POLL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [hasActiveRecentJob, loadRecentJobs]);
+
   function retryCatalog(): void {
     loadCatalog();
   }
 
-  const totalQueueBytes = queueItems.reduce((sum, item) => sum + item.file.size, 0);
+  const quickTools: ToolDefinition[] = (() => {
+    if (tools.length === 0) return [];
+    const selected: ToolDefinition[] = [];
+    for (const slug of QUICK_TOOL_SLUGS) {
+      const found = tools.find((tool) => tool.slug === slug);
+      if (found) selected.push(found);
+    }
+    if (selected.length < 4) {
+      for (const tool of tools) {
+        if (selected.length >= 4) break;
+        if (!selected.some((item) => item.slug === tool.slug)) selected.push(tool);
+      }
+    }
+    return selected;
+  })();
 
   const filteredTools = tools.filter((tool) => {
     const matchesCategory = activeCategory === 'all' || tool.category === activeCategory;
@@ -184,80 +292,125 @@ export default function HomePage() {
               {homeMessages.eyebrow}
             </span>
             <h1 id="home-title">{homeMessages.title}</h1>
+            <p className="hero-description">{homeMessages.heroDescription}</p>
+            <div className="hero-actions">
+              <a href="#katalog-alat" className="button-primary">
+                <span>{homeMessages.browseCatalog}</span>
+                <ArrowRightIcon size={15} />
+              </a>
+              <Link href="/history" className="button-secondary">
+                <HistoryIcon size={15} />
+                <span>{homeMessages.openHistory}</span>
+              </Link>
+            </div>
           </div>
-          <Dropzone variant="bento" hideList onItemsChange={handleItemsChange} />
+
+          {quickTools.length > 0 && (
+            <div className="quick-tools" aria-label={homeMessages.quickActionsTitle}>
+              <p className="quick-tools-label">{homeMessages.quickActionsTitle}</p>
+              <div className="quick-tools-grid">
+                {quickTools.map((tool) => (
+                  <Link
+                    key={tool.slug}
+                    href={`/tools/${encodeURIComponent(tool.slug)}`}
+                    className="quick-tool-chip"
+                  >
+                    <ToolIcon tool={tool} />
+                    <span className="quick-tool-chip-text">
+                      <span className="quick-tool-chip-title">{tool.title}</span>
+                      <span className="quick-tool-chip-badge">{toolBadgeLabel(tool)}</span>
+                    </span>
+                    <ChevronRightIcon size={15} className="quick-tool-chip-arrow" />
+                  </Link>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <p className="hero-footer-note">{homeMessages.privacyFooter}</p>
         </div>
 
-        <aside className="bento-card" aria-labelledby="queue-panel-title">
+        <aside className="bento-card" aria-labelledby="recent-history-title">
           <div className="queue-header">
             <div className="queue-title-wrap">
-              <QueueIcon size={20} />
-              <h2 id="queue-panel-title">{homeMessages.queueTitle} ({queueItems.length})</h2>
+              <HistoryIcon size={20} />
+              <h2 id="recent-history-title">{homeMessages.recentTitle}</h2>
             </div>
-            <span className="status-pill status-pill-neutral">{formatFileSize(totalQueueBytes)}</span>
+            <div className="recent-header-actions">
+              {recentJobs.length > 0 && (
+                <span className="status-pill status-pill-neutral">{homeMessages.recentCount(recentJobs.length)}</span>
+              )}
+              <button
+                type="button"
+                className="recent-refresh"
+                onClick={() => void loadRecentJobs(true)}
+                disabled={refreshingRecent}
+                aria-label={homeMessages.recentRefresh}
+                title={homeMessages.recentRefresh}
+              >
+                <RefreshIcon size={15} className={refreshingRecent ? 'recent-refresh-spinning' : undefined} />
+              </button>
+            </div>
           </div>
 
-          {queueItems.length === 0 ? (
+          {recentState === 'loading' ? (
+            <div className="recent-skeleton-list" role="status" aria-live="polite" aria-label={homeMessages.recentLoading}>
+              {[0, 1, 2].map((index) => (
+                <div className="recent-skeleton-row" key={index}>
+                  <span className="skeleton recent-skeleton-icon" />
+                  <div className="recent-skeleton-copy">
+                    <span className="skeleton recent-skeleton-line" />
+                    <span className="skeleton recent-skeleton-line recent-skeleton-line-short" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : recentState === 'error' ? (
+            <div className="queue-empty" role="alert">
+              <span className="state-icon" aria-hidden="true">!</span>
+              <h3>{homeMessages.recentErrorTitle}</h3>
+              <p>{homeMessages.recentErrorDescription}</p>
+              <button type="button" className="button-secondary" onClick={() => void loadRecentJobs()}>
+                {homeMessages.recentRetry}
+              </button>
+            </div>
+          ) : recentState === 'empty' ? (
             <div className="queue-empty">
               <span className="icon-box icon-box-surface" aria-hidden="true">
-                <UploadCloudIcon size={22} />
+                <HistoryIcon size={22} />
               </span>
-              <h3>{homeMessages.queueEmptyTitle}</h3>
-              <p>{homeMessages.queueEmptyDescription}</p>
+              <h3>{homeMessages.recentEmptyTitle}</h3>
+              <p>{homeMessages.recentEmptyDescription}</p>
             </div>
           ) : (
-            <ul className="queue-list">
-              {queueItems.map((item) => {
-                const ext = item.file.name.includes('.') ? item.file.name.split('.').at(-1)?.toUpperCase() : 'FILE';
-                const isError = item.state === 'error';
-                const isDone = item.state === 'completed';
+            <ul className="recent-list">
+              {recentJobs.map((job) => {
+                const primaryName = job.inputs[0]?.name ?? job.outputs[0]?.name ?? homeMessages.recentUntitled;
+                const extraInputs = Math.max(0, job.inputs.length - 1);
+                const displayName = extraInputs > 0 ? `${primaryName} +${extraInputs}` : primaryName;
+                const isActive = job.status === 'QUEUED' || job.status === 'RUNNING';
+                const timeText = relativeTimeLabel(job.queuedAt);
                 return (
-                  <li className={isError ? 'queue-item queue-item-error' : 'queue-item'} key={item.key}>
-                    <div className="queue-item-top">
-                      <div className="queue-item-info">
-                        <QueueFileIcon file={item.file} />
-                        <div style={{ minWidth: 0 }}>
-                          <p className="queue-item-name" title={item.file.name}>{item.file.name}</p>
-                          <p className="queue-item-meta">{formatFileSize(item.file.size)} • {ext}</p>
+                  <li key={job.id}>
+                    <Link href={`/jobs/${encodeURIComponent(job.id)}`} className="recent-item">
+                      <div className="recent-item-main">
+                        <RecentJobIcon operation={job.operation} status={job.status} />
+                        <div className="recent-item-copy">
+                          <p className="recent-item-name" title={primaryName}>{displayName}</p>
+                          <p className="recent-item-meta">
+                            {operationLabel(job.operation)}
+                            {timeText ? ` • ${timeText}` : ''}
+                          </p>
                         </div>
                       </div>
-                      {isDone ? (
-                        <span className="status-pill status-pill-teal">
-                          <CheckCircleIcon size={13} />
-                          {messages.upload.status.completed} 100%
+                      <div className="recent-item-side">
+                        <span className={statusPillClass(job.status)}>
+                          {isActive && <span className="recent-status-dot" aria-hidden="true" />}
+                          {statusLabel(job.status)}
                         </span>
-                      ) : isError ? (
-                        <span className="status-pill status-pill-error">
-                          <AlertCircleIcon size={13} />
-                          {messages.upload.status.error}
-                        </span>
-                      ) : (
-                        <span className="status-pill status-pill-peach">
-                          {item.state === 'uploading' ? `${messages.upload.status.uploading} ${item.progress}%` : messages.upload.status.pending}
-                        </span>
-                      )}
-                    </div>
-                    <div className="queue-item-bottom">
-                      <div className="progress-track">
-                        <div
-                          className={isError ? 'progress-fill progress-fill-error' : isDone ? 'progress-fill' : 'progress-fill progress-fill-peach'}
-                          style={{ width: `${isError ? 35 : isDone ? 100 : item.progress}%` }}
-                        />
+                        <ChevronRightIcon size={15} className="recent-item-arrow" />
                       </div>
-                      {queueActions !== null && (
-                        <div className="queue-item-actions">
-                          {isError && (
-                            <>
-                              <button type="button" onClick={() => queueActions.retry(item)}>{messages.upload.retry}</button>
-                              <span aria-hidden="true">•</span>
-                            </>
-                          )}
-                          <button type="button" className="queue-action-danger" onClick={() => queueActions.remove(item)}>
-                            {messages.upload.remove}
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    </Link>
                   </li>
                 );
               })}
@@ -265,7 +418,7 @@ export default function HomePage() {
           )}
 
           <div className="queue-footer">
-            <span>{homeMessages.privacyFooter}</span>
+            <span>{hasActiveRecentJob ? homeMessages.recentActiveHint : homeMessages.privacyFooter}</span>
             <Link href="/history">
               <span>{homeMessages.viewAllHistory}</span>
               <ArrowRightIcon size={14} />
