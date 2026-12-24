@@ -100,14 +100,38 @@ cp .env.example .env
 # Baseline: CADDYFILE=./Caddyfile (Tailscale TLS saja; jangan ubah).
 # Tunnel opt-in: CADDYFILE=./Caddyfile.cloudflare, APP_DOMAIN=berkasly.ojixx.my.id,
 # TAILSCALE_DOMAIN=hostname MagicDNS, APP_ADDITIONAL_ORIGINS=https://<hostname-MagicDNS>.
-# isi nilai domain sesuai mode, POSTGRES_PASSWORD, SESSION_SECRET (openssl rand -hex 32),
-#      OWNER_EMAIL, OWNER_PASSWORD_HASH (argon2id; bungkus nilai dengan tanda kutip tunggal)
+# Isi domain sesuai mode, POSTGRES_PASSWORD, dan DATABASE_URL dengan kredensial DB yang sama.
+# Isi SESSION_SECRET (openssl rand -hex 32), OWNER_EMAIL, dan OWNER_PASSWORD_HASH
+# (hash Argon2id dibungkus tanda kutip tunggal).
 # Baseline: APP_ADDITIONAL_ORIGINS kosong; Tunnel aktif: https://<hostname-MagicDNS>.
-bash infra/scripts/check-network.sh .env docker-compose.yml
-docker compose -f docker-compose.yml build
-docker compose -f docker-compose.yml up -d
-docker compose -f docker-compose.yml run --rm web pnpm db:deploy
-docker compose -f docker-compose.yml ps        # semua harus healthy
+bash infra/scripts/check-network.sh .env docker-compose.yml &&
+docker compose -f docker-compose.yml build &&
+docker compose -f docker-compose.yml up -d --wait --wait-timeout 60 postgres &&
+bash infra/scripts/migrate-db.sh
+```
+
+Jika migrasi berhasil, inisialisasi akun owner dari `.env` pada instalasi baru. Jangan jalankan seed untuk pembaruan biasa: seed memperbarui hash bila email tersebut sudah ada.
+
+```bash
+docker compose -f docker-compose.yml run --no-deps --rm -T --entrypoint node worker --input-type=module - <<'JS'
+import { loadConfig } from '@berkasly/core';
+import { createDbClient, seedOwner } from '@berkasly/db';
+
+const config = loadConfig();
+const database = createDbClient(config.DATABASE_URL);
+try {
+  await seedOwner(database, { email: config.OWNER_EMAIL, passwordHash: config.OWNER_PASSWORD_HASH });
+} finally {
+  await database.$disconnect();
+}
+JS
+```
+
+Setelah seed berhasil, jalankan aplikasi dan periksa statusnya:
+
+```bash
+docker compose -f docker-compose.yml up -d &&
+docker compose -f docker-compose.yml ps
 ```
 
 Produksi **tidak** memakai `docker-compose.override.yml` (itu hanya untuk dev lokal); selalu sertakan `-f docker-compose.yml`. Pada verifikasi M1-09 di VPS, overlay sementara dipakai hanya untuk build image font dan expose loopback benchmark; konfigurasi tersebut bukan konfigurasi produksi. Deployment M4-01 aktif di `/home/ubuntu/berkasly-m4-01` memakai `CADDY_BIND_IP=100.103.3.116` dan memetakan Caddy langsung ke `100.103.3.116:80/443`. Untuk opsi Cloudflare Tunnel, gunakan konfigurasi deployment yang telah diperbarui dan preflight yang sesuai; jangan menyalakan Tunnel sebelum membuat DNS route dan Access policy di dashboard. Tetap jalankan seluruh migrasi, health checks, serta pengujian upload melalui hostname publik, termasuk file mendekati/di atas batas Cloudflare 100 MiB.
@@ -175,11 +199,13 @@ Prosedur restore (wajib berhenti dulu `web` dan `worker`):
 
 ```bash
 docker compose -f docker-compose.yml stop web worker
-echo berkasly | sudo bash infra/scripts/restore-db.sh /var/backups/berkasly/<file>.dump.gz .env docker-compose.yml
+sudo bash infra/scripts/restore-db.sh /var/backups/berkasly/<file>.dump.gz .env docker-compose.yml &&
 docker compose -f docker-compose.yml up -d
 ```
 
-`restore-db.sh` melakukan: integritas gzip → konfirmasi interaktif (ketik nama DB) → `pg_restore --clean --if-exists` dari stdin → baseline `_prisma_migrations` (`pg_dump` tidak menyertakan tabel itu) → `prisma migrate deploy` → cetak instruksi start ulang.
+Siapkan image worker versi tujuan sebelum restore. `restore-db.sh` memeriksa arsip dan meminta konfirmasi nama DB, lalu mengganti skema `public` dalam satu transaksi. Riwayat `_prisma_migrations` berasal dari arsip, bukan dari database tujuan. Prisma menjalankan migrasi yang belum diterapkan menggunakan image worker versi tujuan. Jika migrasi gagal, biarkan aplikasi berhenti sampai skema hasil restore berhasil dimigrasikan atau dipulihkan kembali.
+
+Arsip tanpa `_prisma_migrations` ditolak sebelum database diubah. Pulihkan arsip lama seperti ini terlebih dahulu di database terisolasi menggunakan rilis yang cocok dengan arsip. Verifikasi skema dan riwayat migrasi rilis itu sebelum membuat backup baru; jangan menandai semua migrasi terbaru sebagai sudah diterapkan.
 
 **Uji restore** (M4-03, VPS 2026-12-21): backup menghasilkan arsip 5.257 byte; `pg_restore --list` memuat 6 tabel + TABLE DATA; restore penuh dijalankan pada deployment aktif setelah `stop web worker`, `_prisma_migrations` dibaseline ulang dari nol, `migrate deploy` melaporkan *No pending migrations*, stack `up -d` kembali 6/6 healthy dan `GET /api/health` → `{"status":"ok"}` dengan data (1 user, 4 StoredFile) utuh.
 
@@ -199,13 +225,17 @@ Enkripsi sebelum kirim bila remote tidak terenkripsi: `rclone crypt` di atas rem
 ## 7. Pembaruan
 
 ```bash
-git pull
-docker compose -f docker-compose.yml build
-# migrasi dulu (Prisma CLI + schema tersedia di image worker):
-docker compose -f docker-compose.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
-docker compose -f docker-compose.yml up -d
+git pull --ff-only &&
+docker compose -f docker-compose.yml build &&
+docker compose -f docker-compose.yml stop web worker &&
+sudo bash infra/scripts/backup-db.sh .env docker-compose.yml &&
+docker compose -f docker-compose.yml up -d --wait --wait-timeout 60 postgres &&
+bash infra/scripts/migrate-db.sh &&
+docker compose -f docker-compose.yml up -d &&
 docker compose -f docker-compose.yml ps
 ```
+
+Instalasi, pembaruan, dan restore menggunakan `infra/scripts/migrate-db.sh`: Prisma CLI dijalankan dari image worker target tanpa menyalakan dependensi worker. Jika migrasi gagal, biarkan `web` dan `worker` berhenti sampai kegagalan ditangani.
 
 Update image engine (Gotenberg, Ghostscript, base image): bangun ulang, jalankan `pnpm test` + `corpus:check` + `tools/bench`, bandingkan dengan baseline (G-04) sebelum dipakai.
 

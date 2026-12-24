@@ -148,10 +148,10 @@ model AuditEvent {
 
 ## 3. Migrasi dan seed
 
-- `pnpm db:migrate` (dev), `pnpm db:deploy` (produksi). Migrasi di-commit.
-- Seed: buat user owner bila belum ada (idempotent).
+- `pnpm db:migrate` untuk development. Untuk produksi, jalankan `bash infra/scripts/migrate-db.sh` setelah PostgreSQL siap dan image worker versi target tersedia. Migrasi di-commit.
+- Seed membuat akun owner bila belum ada dan memperbarui hash password bila email sudah terdaftar. Jangan jalankan seed pada pembaruan rutin.
 - Rekonsiliasi saat worker start: job `QUEUED` di DB tanpa job BullMQ → antri ulang; job `RUNNING` lebih dari batas timeout tanpa heartbeat → `FAILED` (`TIMEOUT`).
 
 ## 4. Backup
 
-`pg_dump -Fc` harian via `infra/scripts/backup-db.sh` (systemd timer), simpan 7 hari lokal + salinan terenkripsi ke luar VPS (opsional, ADR-0049). Restore via `infra/scripts/restore-db.sh` (drop schema, `pg_restore`, baseline `_prisma_migrations`, `migrate deploy`). File pengguna tidak ikut backup default (sementara, 24 jam). Uji restore terverifikasi di M4-03 (DEPLOYMENT §6).
+`pg_dump -Fc` harian via `infra/scripts/backup-db.sh` (systemd timer), simpan 7 hari lokal + salinan terenkripsi ke luar VPS (opsional, ADR-0049). `infra/scripts/restore-db.sh` mengganti skema `public` dari arsip beserta riwayat `_prisma_migrations`, lalu menjalankan migrasi yang masih tertunda. File pengguna tidak ikut backup default (sementara, 24 jam). Lihat prosedur di `docs/DEPLOYMENT.md` §6.

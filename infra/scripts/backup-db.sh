@@ -40,7 +40,8 @@ trap 'rm -f "$tmp_dump_file"' EXIT
 # pg_dump connects over the container-local unix socket (local trust in the
 # official image), so no password is passed or logged. Custom format (-Fc)
 # compressed again by gzip is redundant but cheap; keep the documented .dump.gz
-# suffix. Never echo credentials.
+# suffix. Keep the Prisma migration history in the archive for cross-version restores.
+# Never echo credentials.
 docker compose --env-file "$env_file" -f "$compose_file" exec -T postgres \
   pg_dump -U "$db_user" -d "$db_name" -Fc \
   | gzip -9 > "$tmp_dump_file"

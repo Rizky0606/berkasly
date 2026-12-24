@@ -61,6 +61,7 @@ Aturan: jangan memakai dokumen pribadi/rahasia sebagai fixture.
 ## 6. Data uji dan lingkungan
 
 - Integration memakai database terpisah; E2E memakai database internal Compose `berkasly_test`, dengan project dan volume khusus per run/checkout. Jangan publish port database ke host; jalankan seeding melalui `docker compose exec`. Cleanup menggunakan `docker compose -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml down -v` dan hanya menghapus resource project test tersebut.
+- Sebelum web dimulai di CI E2E, `tests/integration/restore-db.sh` memulihkan backup sebelum migrasi TOTP, memeriksa hasil migrasi dan data pengguna, serta memastikan backup tanpa riwayat migrasi ditolak tanpa mengganti database.
 - Gotenberg ikut stack E2E lewat profile `test` (`docker-compose.e2e.yml`, tidak pernah dimuat di produksi). Service `storage-init` hanya pada profile ini dan menyelaraskan pemilik volume test untuk UID web/worker `10001`; volume produksi tidak disentuh.
 - Fixture upload Playwright di-resolve dari root repo oleh `repoFixture`, sehingga runner container memakai file yang sama tanpa bergantung pada working directory-nya.
 - Jalankan juga **sekali di VPS ARM64 sebenarnya** pada setiap milestone (`infra/scripts/check-arm64.sh` + corpus), karena perilaku/codec bisa berbeda dari mesin dev.
@@ -88,8 +89,9 @@ sed -e 's|^OWNER_EMAIL=.*|OWNER_EMAIL=owner@e2e.test|' \
     -e 's|^SESSION_SECRET=.*|SESSION_SECRET=e2e-session-secret-0123456789abcdef|' \
     -e 's|^APP_DOMAIN=.*|APP_DOMAIN=berkasly.local|' \
     -e 's|^CADDY_BIND_IP=.*|CADDY_BIND_IP=127.0.0.1|' .env.example > .env
-docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis gotenberg web worker
-docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
+docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml build worker
+docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml up -d --wait --wait-timeout 60 postgres
+bash infra/scripts/migrate-db.sh --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml
 docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml exec -T postgres \
   psql -v ON_ERROR_STOP=1 -v email="$E2E_OWNER_EMAIL" -v password_hash="$owner_password_hash" \
   -U berkasly -d berkasly_test <<'SQL'
@@ -97,10 +99,11 @@ INSERT INTO "User" ("id", "email", "passwordHash", "createdAt")
 VALUES (gen_random_uuid(), :'email', :'password_hash', now())
 ON CONFLICT ("email") DO UPDATE SET "passwordHash" = EXCLUDED."passwordHash";
 SQL
+docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml up -d --build --wait web worker
 E2E_BASE_URL="http://127.0.0.1:$E2E_WEB_PORT" pnpm --filter @berkasly/e2e test
 ```
 
-Job CI `e2e` (setelah `quality` hijau) typecheck file Playwright, lalu menjalankan stack Compose profile `test` dengan project unik. Project itu memisahkan semua container dan volume; PostgreSQL hanya diakses lewat `docker compose exec` tanpa host port. CI menyalakan PostgreSQL, Redis, dan web lebih dulu, kemudian menunggu health web maksimal dua menit sebelum migrasi membangun image worker dan layanan Gotenberg dimulai. Ini menjaga startup web dari kontensi proses worker/Gotenberg; migrasi dijalankan dengan `--no-deps` agar Compose tidak menyalakan dependensi worker lebih awal. Jika health timeout, workflow mencetak status dan log web, PostgreSQL, serta Redis dan state container web. Setelah migrasi dan seed owner, CI mengonfirmasi web masih sehat, baru menyalakan worker (yang memulai Gotenberg sebagai dependency) sebelum browser tests. Chromium dipasang sebelum audit axe/keyboard dan alur operasi; laporan Playwright diunggah sebagai artefak saat gagal. Kredensial owner diset lewat `E2E_OWNER_EMAIL`/`E2E_OWNER_PASSWORD`, di-hash dengan profil Argon2id yang sama seperti `hashOwnerPassword`, lalu di-seed ke database test via `psql`.
+Job CI `e2e` (setelah `quality` hijau) typecheck file Playwright, lalu memulai PostgreSQL di proyek Compose khusus tanpa memublikasikan port database. Regresi backup/restore lintas versi menyiapkan skema sebelum web dimulai. CI menunggu health web, seed owner via `psql`, lalu menyalakan worker dan Gotenberg sebelum tes Chromium. Jika health timeout, workflow mencetak status dan log container; laporan Playwright diunggah saat tes browser gagal.
 
 ## 7. Benchmark
 

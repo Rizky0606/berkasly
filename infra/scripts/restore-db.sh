@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Full restore of a backup-db.sh archive into the running postgres container.
-# Drops and recreates the public schema, restores, baselines migration history
-# (pg_dump does not carry _prisma_migrations), and redeploys migrations.
+# Replaces the public schema, including the archived Prisma migration history,
+# then applies migrations that are pending in the target worker image.
 # Stop web and worker first: restore of a live database is not supported.
 # Usage: restore-db.sh <backup.dump.gz> [ENV_FILE] [COMPOSE_FILE]
 set -Eeuo pipefail
@@ -19,7 +19,6 @@ compose_file=${3:-docker-compose.yml}
 [ -r "$env_file" ] || fail "Cannot read env file: $env_file"
 [ -r "$backup_file" ] || fail "Cannot read backup file: $backup_file"
 [ -r "$compose_file" ] || fail "Cannot read compose file: $compose_file"
-[ -d packages/db/prisma/migrations ] || fail 'packages/db/prisma/migrations not found; run from the deployment root'
 command -v docker >/dev/null 2>&1 || fail 'docker is not installed'
 command -v gzip >/dev/null 2>&1 || fail 'gzip is not installed'
 
@@ -38,30 +37,34 @@ compose() {
   docker compose --env-file "$env_file" -f "$compose_file" "$@"
 }
 
-compose ps --status running postgres | grep -q postgres \
-  || fail 'postgres service is not running; start the stack first'
-compose ps --status running web | grep -q web && fail 'web is running; stop it first: docker compose -f '"$compose_file"' stop web worker'
-compose ps --status running worker | grep -q worker && fail 'worker is running; stop it first: docker compose -f '"$compose_file"' stop web worker'
+running=$(compose ps --status running --services)
+grep -Fxq postgres <<< "$running" || fail 'postgres service is not running; start the stack first'
+if grep -Exq 'web|worker' <<< "$running"; then
+  fail 'web or worker is running; stop both before restoring'
+fi
+
+archive_contents=$(gzip -dc "$backup_file" | compose exec -T postgres pg_restore --list) \
+  || fail 'backup file is not a readable PostgreSQL archive'
+grep -Eq '^[0-9]+; [0-9]+ [0-9]+ TABLE DATA public _prisma_migrations ' <<< "$archive_contents" \
+  || fail 'backup has no Prisma migration history; recover using its matching release before upgrading'
 
 printf 'Restoring %s into database %s. This DROPS the current public schema.\n' "$(basename "$backup_file")" "$db_name"
 printf 'Type the database name to confirm: '
 read -r confirmation
 [ "$confirmation" = "$db_name" ] || fail 'confirmation did not match; aborting'
 
-# gunzip on the host, pipe the custom-format archive to pg_restore inside the
-# container via stdin. --clean --if-exists drops existing objects first.
-gunzip -c "$backup_file" | compose exec -T postgres \
-  pg_restore -U "$db_user" -d "$db_name" --no-owner --clean --if-exists --exit-on-error
+# Replacing the schema removes objects that are newer than the archive. Commit
+# only after pg_restore has emitted the complete SQL stream and psql accepts it.
+{
+  printf 'BEGIN;\nDROP SCHEMA public CASCADE;\nCREATE SCHEMA public;\n'
+  if gzip -dc "$backup_file" | compose exec -T postgres pg_restore --no-owner --clean --if-exists --file=-; then
+    printf '\nCOMMIT;\n'
+  else
+    exit 1
+  fi
+} | compose exec -T postgres psql -X -v ON_ERROR_STOP=1 -U "$db_user" -d "$db_name" -f -
 
-# pg_dump does not include _prisma_migrations, so mark every migration as
-# applied, then deploy anything pending (in case the backup predates a release).
-for migration in packages/db/prisma/migrations/*/; do
-  name=$(basename "$migration")
-  # Fails when the migration is already recorded; that is fine.
-  compose run --rm --entrypoint sh -e HOME=/tmp worker -c "cd packages/db && npx prisma migrate resolve --applied '$name'" >/dev/null 2>&1 \
-    && printf 'baseline: %s\n' "$name" || printf 'baseline: %s (already recorded)\n' "$name"
-done
-compose run --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
+bash "$(dirname "${BASH_SOURCE[0]}")/migrate-db.sh" --env-file "$env_file" -f "$compose_file"
 
 printf 'Restore complete. Start the app again:\n'
 printf '  docker compose -f %s up -d\n' "$compose_file"

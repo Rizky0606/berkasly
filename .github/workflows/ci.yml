@@ -79,7 +79,11 @@ jobs:
               -e 's|^SESSION_SECRET=.*|SESSION_SECRET=e2e-session-secret-0123456789abcdef|' \
               -e 's|^APP_DOMAIN=.*|APP_DOMAIN=berkasly.local|' \
               -e 's|^CADDY_BIND_IP=.*|CADDY_BIND_IP=127.0.0.1|' \
+              -e "s|^POSTGRES_DB=.*|POSTGRES_DB=$POSTGRES_DB|" \
+              -e "s|^DATABASE_URL=.*|DATABASE_URL=postgresql://$POSTGRES_USER:$POSTGRES_PASSWORD@postgres:5432/$POSTGRES_DB|" \
               .env.example > .env
+      - name: Verify restore across database migrations
+        run: bash tests/integration/restore-db.sh
       - name: Start Compose profile test
         run: |
           docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml up -d --build postgres redis web
@@ -97,9 +101,6 @@ jobs:
           docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml logs --no-color --tail=100 web postgres redis
           docker inspect "$(docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml ps -q web)" --format '{{json .State}}'
           exit 1
-      - name: Migrate test database
-        run: |
-          docker compose --profile test -p "$COMPOSE_PROJECT_NAME" -f docker-compose.yml -f docker-compose.e2e.yml run --no-deps --build --rm --entrypoint sh -e HOME=/tmp worker -c 'cd packages/db && npx prisma migrate deploy'
       - name: Seed owner
         run: |
           password_hash="$E2E_OWNER_PASSWORD_HASH"
