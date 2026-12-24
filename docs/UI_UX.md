@@ -42,7 +42,7 @@ Tata letak desktop (dua kolom), mobile (satu kolom bertumpuk):
 
 Perilaku:
 - Validasi klien instan (ekstensi/ukuran) **dan** validasi server (otoritatif).
-- Progress upload per file; tombol Proses aktif setelah semua upload selesai.
+- Progress upload per file; tombol Proses aktif setelah semua upload selesai. Unggah ulang atau hapus file yang gagal sebelum memproses batch.
 - Setelah job dibuat, pindah ke `/jobs/[id]`.
 
 ## 4. Result workspace (`/jobs/[id]`)

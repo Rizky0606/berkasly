@@ -269,6 +269,8 @@ export const messages = {
     },
     uploadHint: (maxMb: number, maxFiles: number) => `Format sesuai alat ini, maksimal ${maxMb} MB per file dan ${maxFiles} file.`,
     selectedFiles: (count: number) => `${count} file siap diproses`,
+    waitingForUploads: 'Tunggu hingga semua unggahan selesai.',
+    resolveFailedUploads: 'Coba unggah ulang atau hapus file yang gagal sebelum memproses.',
     noFileSelected: 'Belum ada file yang selesai diunggah.',
     process: 'Proses file',
     secretLabel: 'Password PDF',

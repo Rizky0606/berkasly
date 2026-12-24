@@ -5,7 +5,7 @@ import { useCallback, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 
 import type { ToolDefinition } from '@berkasly/core';
-import Dropzone, { type UploadedFile } from '../upload/Dropzone';
+import Dropzone, { type UploadedFile, type UploadItem } from '../upload/Dropzone';
 import OptionsForm from './OptionsForm';
 import PageOrderEditor, { type PageOrder } from './PageOrderEditor';
 import {
@@ -91,6 +91,10 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
   const [pageOrderReady, setPageOrderReady] = useState(false);
   const [redirectingToJob, setRedirectingToJob] = useState(false);
   const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [hasFailedUploads, setHasFailedUploads] = useState(false);
+  const requiresSecret = tool.operation === 'pdf.protect' || tool.operation === 'pdf.unlock';
+  const canSubmit = uploadedFiles.length > 0 && !uploadingFiles && !hasFailedUploads && !submitting
+    && (tool.operation !== 'pdf.reorder' || pageOrderReady) && (!requiresSecret || secret.length > 0);
   const shouldGuardLeave = !redirectingToJob && (uploadingFiles || submitting || uploadedFiles.length > 0);
   const navigateTo = useCallback((href: string) => {
     router.push(href);
@@ -103,13 +107,16 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
     setUploadedFiles(files);
     if (tool.operation === 'pdf.reorder') setPageOrderReady(false);
   }, [tool.operation]);
+  const onUploadItemsChange = useCallback((items: UploadItem[]) => {
+    setHasFailedUploads(items.some((item) => item.state === 'error'));
+  }, []);
   const onPageOrderChange = useCallback((pages: PageOrder[]) => {
     setOptions((current) => ({ ...current, pages }));
   }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (uploadedFiles.length === 0 || submitting || (tool.operation === 'pdf.reorder' && !pageOrderReady)) return;
+    if (!canSubmit) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -121,7 +128,7 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
       const response = await fetch('/api/jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': authPayload.csrfToken },
-        body: JSON.stringify({ operation: tool.operation, inputFileIds: uploadedFiles.map((file) => file.id), options, ...(['pdf.protect', 'pdf.unlock'].includes(tool.operation) ? { secret } : {}) })
+        body: JSON.stringify({ operation: tool.operation, inputFileIds: uploadedFiles.map((file) => file.id), options, ...(requiresSecret ? { secret } : {}) })
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) throw new Error(errorMessage(payload, messages.tool.submitFailed));
@@ -135,8 +142,6 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
   }
 
   const totalBytes = uploadedFiles.reduce((total, file) => total + file.sizeBytes, 0);
-  const canSubmit = uploadedFiles.length > 0 && !submitting && (tool.operation !== 'pdf.reorder' || pageOrderReady)
-    && (!['pdf.protect', 'pdf.unlock'].includes(tool.operation) || secret.length > 0);
   const uploadHint = messages.tool.uploadHint(tool.maxUploadMb, tool.maxFiles);
   const resizePreviews = tool.operation === 'image.resize'
     ? uploadedFiles.map((file) => ({ file, dimensions: resizePreview(options, file) }))
@@ -188,6 +193,7 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
             hint={uploadHint}
             onUploadedFilesChange={onUploadedFilesChange}
             onActiveUploadChange={setUploadingFiles}
+            onItemsChange={onUploadItemsChange}
             reorderable={tool.operation === 'pdf.merge'}
             dropzoneTitle={messages.upload.choose}
             dropzoneSubtitle={messages.tool.dropzoneSubtitle}
@@ -280,6 +286,8 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
             <div className="tool-summary-line" role="status" aria-live="polite">
               {messages.tool.selectedFiles(uploadedFiles.length)}
               {totalBytes > 0 ? ` • Total ${formatBytes(totalBytes)}` : ''}
+              {uploadingFiles && <div>{messages.tool.waitingForUploads}</div>}
+              {hasFailedUploads && <div>{messages.tool.resolveFailedUploads}</div>}
             </div>
             <button className="button-primary tool-submit" type="submit" disabled={!canSubmit}>
               <span>{submitting ? messages.tool.processing : messages.tool.process}</span>

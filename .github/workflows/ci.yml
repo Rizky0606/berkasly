@@ -131,7 +131,7 @@ jobs:
       - name: Run E2E
         run: |
           cd e2e
-          npx playwright test tests/doc-to-pdf.spec.ts tests/image-compress.spec.ts tests/pdf-merge.spec.ts tests/totp.spec.ts
+          npx playwright test tests/doc-to-pdf.spec.ts tests/image-compress.spec.ts tests/pdf-merge.spec.ts tests/totp.spec.ts tests/batch-upload.spec.ts
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4
