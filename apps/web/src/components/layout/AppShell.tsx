@@ -5,7 +5,15 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { messages } from '../../messages/id';
-import { BrandFolderIcon, CloseIcon, MenuIcon, MoonIcon, SunIcon } from '../ui/Icons';
+import {
+  BrandFolderIcon,
+  GridIcon,
+  HistoryIcon,
+  HomeIcon,
+  MoonIcon,
+  SettingsIcon,
+  SunIcon
+} from '../ui/Icons';
 
 export type ThemePreference = 'light' | 'dark';
 
@@ -80,10 +88,27 @@ function NavLink({ href, children, current, onNavigate }: Readonly<{
   );
 }
 
+function BottomNavLink({ href, label, icon, current }: Readonly<{
+  href: string;
+  label: string;
+  icon: ReactNode;
+  current: boolean;
+}>) {
+  return (
+    <Link
+      className={current ? 'mobile-bottom-link mobile-bottom-link-current' : 'mobile-bottom-link'}
+      href={href}
+      aria-current={current ? 'page' : undefined}
+    >
+      <span className="mobile-bottom-icon" aria-hidden="true">{icon}</span>
+      <span className="mobile-bottom-label">{label}</span>
+    </Link>
+  );
+}
+
 export default function AppShell({ children }: Readonly<{ children: ReactNode }>) {
   const pathname = usePathname();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const onNavigate = () => setMenuOpen(false);
+  const noop = () => undefined;
   const isHome = pathname === '/';
   const isHistory = pathname.startsWith('/history') || pathname.startsWith('/jobs');
   const isCatalog = pathname.startsWith('/tools');
@@ -98,10 +123,10 @@ export default function AppShell({ children }: Readonly<{ children: ReactNode }>
           <div className="shell-topbar-left">
             <Brand />
             <nav className="desktop-nav" aria-label={shellMessages.navigation}>
-              <NavLink href="/" current={isHome} onNavigate={onNavigate}>{shellMessages.nav.home}</NavLink>
-              <NavLink href="/history" current={isHistory} onNavigate={onNavigate}>{shellMessages.nav.history}</NavLink>
-              <NavLink href="/#katalog-alat" current={isCatalog} onNavigate={onNavigate}>{shellMessages.nav.catalog}</NavLink>
-              <NavLink href="/settings" current={isSettings} onNavigate={onNavigate}>{shellMessages.nav.settings}</NavLink>
+              <NavLink href="/" current={isHome} onNavigate={noop}>{shellMessages.nav.home}</NavLink>
+              <NavLink href="/history" current={isHistory} onNavigate={noop}>{shellMessages.nav.history}</NavLink>
+              <NavLink href="/#katalog-alat" current={isCatalog} onNavigate={noop}>{shellMessages.nav.catalog}</NavLink>
+              <NavLink href="/settings" current={isSettings} onNavigate={noop}>{shellMessages.nav.settings}</NavLink>
             </nav>
           </div>
           <div className="shell-topbar-right">
@@ -114,32 +139,22 @@ export default function AppShell({ children }: Readonly<{ children: ReactNode }>
           <Brand />
           <div className="mobile-actions">
             <ThemeButton compact />
-            <button
-              type="button"
-              className="menu-button"
-              aria-expanded={menuOpen}
-              aria-controls="primary-navigation"
-              aria-label={menuOpen ? shellMessages.closeMenu : shellMessages.openMenu}
-              onClick={() => setMenuOpen((open) => !open)}
-            >
-              {menuOpen ? <CloseIcon size={18} /> : <MenuIcon size={18} />}
-            </button>
           </div>
         </header>
-
-        <nav
-          id="primary-navigation"
-          className={menuOpen ? 'mobile-nav-drawer mobile-nav-drawer-open' : 'mobile-nav-drawer'}
-          aria-label={shellMessages.navigation}
-        >
-          <NavLink href="/" current={isHome} onNavigate={onNavigate}>{shellMessages.nav.home}</NavLink>
-          <NavLink href="/history" current={isHistory} onNavigate={onNavigate}>{shellMessages.nav.history}</NavLink>
-          <NavLink href="/#katalog-alat" current={isCatalog} onNavigate={onNavigate}>{shellMessages.nav.catalog}</NavLink>
-          <NavLink href="/settings" current={isSettings} onNavigate={onNavigate}>{shellMessages.nav.settings}</NavLink>
-        </nav>
       </div>
 
       <main id="main-content" className="shell-main" tabIndex={-1}>{children}</main>
+
+      <nav
+        id="primary-navigation"
+        className="mobile-bottom-nav"
+        aria-label={shellMessages.navigation}
+      >
+        <BottomNavLink href="/" label={shellMessages.nav.home} icon={<HomeIcon size={19} />} current={isHome} />
+        <BottomNavLink href="/history" label={shellMessages.nav.history} icon={<HistoryIcon size={19} />} current={isHistory} />
+        <BottomNavLink href="/#katalog-alat" label={shellMessages.nav.catalogShort} icon={<GridIcon size={19} />} current={isCatalog} />
+        <BottomNavLink href="/settings" label={shellMessages.nav.settings} icon={<SettingsIcon size={19} />} current={isSettings} />
+      </nav>
     </div>
   );
 }

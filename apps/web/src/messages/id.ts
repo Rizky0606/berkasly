@@ -43,6 +43,7 @@ export const messages = {
       home: 'Beranda',
       history: 'Riwayat',
       catalog: 'Katalog Alat',
+      catalogShort: 'Katalog',
       settings: 'Pengaturan'
     },
     categories: {
