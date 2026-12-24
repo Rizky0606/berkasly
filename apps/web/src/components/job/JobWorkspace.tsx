@@ -8,10 +8,12 @@ import type { FileDto } from '../../lib/files/service.js';
 import type { JobDto } from '../../lib/jobs/service.js';
 import { messages } from '../../messages/id';
 import {
+  AlertCircleIcon,
   ArchiveIcon,
   ArrowLeftIcon,
   CheckIcon,
   ChevronDownIcon,
+  ClockIcon,
   CompressIcon,
   DownloadIcon,
   FileDocIcon,
@@ -31,6 +33,8 @@ type WorkspaceState = 'loading' | 'error' | 'ready';
 type JobAction = 'cancel' | 'retry';
 
 const STEPPER_ORDER = ['validating', 'processing', 'verifying', 'previewing'] as const;
+const COMPRESSION_OPERATIONS = new Set(['pdf.compress', 'compress.target_size', 'image.compress']);
+const LONG_RUNNING_SECONDS = 90;
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return jobMessages.units.bytes(bytes);
@@ -45,6 +49,13 @@ function formatDuration(milliseconds: number): string {
   const minutes = Math.floor(seconds / 60);
   const remaining = seconds % 60;
   return remaining === 0 ? jobMessages.units.minutes(minutes) : jobMessages.units.minutesWithSeconds(minutes, remaining);
+}
+
+function formatElapsedClock(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const minutes = Math.floor(safe / 60);
+  const seconds = safe % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
 function errorMessage(payload: unknown, fallback: string): string {
@@ -116,13 +127,18 @@ function statusPillClass(status: string): string {
   return 'status-pill status-pill-peach';
 }
 
-function stepState(stepKey: typeof STEPPER_ORDER[number], job: JobDto): 'done' | 'active' | 'pending' {
+function stepState(stepKey: typeof STEPPER_ORDER[number], job: JobDto): 'done' | 'active' | 'failed' | 'pending' {
   if (job.status === 'COMPLETED') return 'done';
-  if (job.status === 'FAILED' || job.status === 'CANCELLED' || job.status === 'QUEUED') return 'pending';
   const stageIndex = job.stage === null ? -1 : STEPPER_ORDER.indexOf(job.stage.toLowerCase() as typeof STEPPER_ORDER[number]);
   const index = STEPPER_ORDER.indexOf(stepKey);
+  if (job.status === 'FAILED' || job.status === 'CANCELLED') {
+    if (stageIndex > index) return 'done';
+    if (stageIndex === index || (stageIndex === -1 && index === 0)) return 'failed';
+    return 'pending';
+  }
+  if (job.status === 'QUEUED') return index === 0 ? 'pending' : 'pending';
   if (stageIndex > index) return 'done';
-  if (stageIndex === index) return 'active';
+  if (stageIndex === index || (stageIndex === -1 && index === 1)) return 'active';
   return 'pending';
 }
 
@@ -150,6 +166,7 @@ export default function JobWorkspace({ jobId }: Readonly<{ jobId: string }>) {
   const [action, setAction] = useState<JobAction | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [selectedOutputId, setSelectedOutputId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
     let active = true;
@@ -221,6 +238,16 @@ export default function JobWorkspace({ jobId }: Readonly<{ jobId: string }>) {
     };
   }, [jobId, reloadKey]);
 
+  const activeJob = job !== null && !isTerminal(job.status);
+
+  // Live 1-second ticker while a job is queued or running so users see clear activity.
+  useEffect(() => {
+    if (!activeJob) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [activeJob]);
+
   async function csrfToken(): Promise<string> {
     const response = await fetch('/api/auth/me', { cache: 'no-store' });
     const payload: unknown = await response.json().catch(() => null);
@@ -261,14 +288,14 @@ export default function JobWorkspace({ jobId }: Readonly<{ jobId: string }>) {
     const metricDuration = job?.metrics?.durationMs;
     const inputBytes = typeof metricInputBytes === 'number' && Number.isFinite(metricInputBytes) ? metricInputBytes : totalSize(job?.inputs ?? []);
     const outputBytes = typeof metricOutputBytes === 'number' && Number.isFinite(metricOutputBytes) ? metricOutputBytes : totalSize(job?.outputs ?? []);
-    const reduction = inputBytes > 0 && outputBytes > 0 ? Math.max(0, Math.round((1 - outputBytes / inputBytes) * 100)) : null;
+    const reduction = inputBytes > 0 && outputBytes > 0 && outputBytes < inputBytes ? Math.round((1 - outputBytes / inputBytes) * 100) : null;
     const started = job?.startedAt === undefined ? null : Date.parse(job.startedAt);
-    const finished = job?.finishedAt === undefined ? Date.now() : Date.parse(job.finishedAt);
+    const finished = job?.finishedAt === undefined ? nowMs : Date.parse(job.finishedAt);
     const duration = typeof metricDuration === 'number' && Number.isFinite(metricDuration)
       ? formatDuration(metricDuration)
       : started === null || Number.isNaN(started) ? null : formatDuration(Math.max(0, finished - started));
     return { inputBytes, outputBytes, reduction, duration };
-  }, [job]);
+  }, [job, nowMs]);
 
   const compressionMetrics = useMemo(() => {
     const attempts = job?.metrics?.attempts;
@@ -304,6 +331,13 @@ export default function JobWorkspace({ jobId }: Readonly<{ jobId: string }>) {
   const canCancel = job.status === 'QUEUED' || job.status === 'RUNNING';
   const canRetry = (job.status === 'FAILED' || job.status === 'CANCELLED') && job.operation !== 'pdf.protect' && job.operation !== 'pdf.unlock';
   const shortId = job.id.slice(0, 8).toUpperCase();
+  const isCompressionOp = COMPRESSION_OPERATIONS.has(job.operation);
+
+  const startedRefMs = job.startedAt !== undefined ? Date.parse(job.startedAt) : Date.parse(job.queuedAt);
+  const elapsedSeconds = Number.isNaN(startedRefMs) ? 0 : Math.max(0, Math.floor((nowMs - startedRefMs) / 1000));
+  const completedInputs = job.inputs.filter((file) => progressStatus(file, job) === 'completed').length;
+  const hasDeterminateProgress = job.inputs.length > 1 && completedInputs > 0 && job.status === 'RUNNING';
+  const progressPercent = hasDeterminateProgress ? Math.min(99, Math.round((completedInputs / job.inputs.length) * 100)) : null;
 
   const pdfOutputs = job.outputs.filter((file) => file.mime === 'application/pdf');
   const activePdfOutput = pdfOutputs.find((file) => file.id === selectedOutputId) ?? pdfOutputs[0];
@@ -325,240 +359,317 @@ export default function JobWorkspace({ jobId }: Readonly<{ jobId: string }>) {
   const otherWarnings = job.warnings.filter((warning) => !(hasOfficeComparison && warning.code === 'FIDELITY_MAY_DIFFER'));
   const officeComparisonMetrics = job.metrics ?? {};
 
-  const hasPreviewPane = job.status === 'COMPLETED' && (
+  const hasSinglePreviewPane = job.status === 'COMPLETED' && !hasOfficeComparison && (
     activePdfOutput !== undefined
-    || hasOfficeComparison
     || (activeImageOutput !== undefined && resultPreview !== undefined)
     || imageArchivePreviews.length > 0
   );
 
-  return (
-    <div className={hasPreviewPane ? 'job-studio-grid' : 'job-left-pane'} style={hasPreviewPane ? undefined : { maxWidth: '48rem', margin: '0 auto' }}>
-      <div className="job-left-pane">
-        {/* Header & Primary Actions */}
-        <section className="job-card" aria-labelledby="job-title">
-          <div className="job-card-head">
-            <div>
-              <span className="job-card-eyebrow">{jobMessages.eyebrow}</span>
-              <h1 id="job-title">#{shortId} — {operationLabel(job.operation)}</h1>
-            </div>
-            <span className={statusPillClass(job.status)} role="status" aria-live="polite">
-              <span className="status-pill-dot" aria-hidden="true" />
-              {statusLabel}
-            </span>
-          </div>
+  const summaryHeadline = isCompressionOp && totals.reduction !== null
+    ? `${totals.reduction}% ${jobMessages.smallerSuffix}`
+    : totals.outputBytes > 0
+      ? formatBytes(totals.outputBytes)
+      : isTerminal(job.status)
+        ? statusLabel
+        : stageLabel ?? jobMessages.queuedDescription;
 
-          <div className="job-head-actions">
-            <Link className="button-secondary" href="/">
-              <ArrowLeftIcon size={16} />
-              <span>{jobMessages.backHome}</span>
-            </Link>
-            {job.status === 'COMPLETED' && job.outputs.length > 0 && (
-              <a className="button-primary" href={`/api/jobs/${encodeURIComponent(job.id)}/archive`}>
-                <ArchiveIcon size={16} />
-                <span>{jobMessages.downloadArchive}</span>
-              </a>
-            )}
-            {canCancel && (
-              <button
-                type="button"
-                className="button-secondary"
-                disabled={action !== null}
-                onClick={() => void runAction('cancel')}
-              >
-                {action === 'cancel' ? jobMessages.cancelling : jobMessages.cancel}
-              </button>
-            )}
-          </div>
-        </section>
+  const summaryLabel = isCompressionOp && totals.reduction !== null
+    ? jobMessages.efficiencyLabel
+    : totals.outputBytes > 0
+      ? jobMessages.outputSizeLabel
+      : jobMessages.summaryCardLabel;
 
-        {error !== null && (
-          <p className="job-inline-error" role="alert">
-            {error}{' '}
-            <button type="button" className="job-inline-retry" onClick={() => { setState('loading'); setError(null); setReloadKey((key) => key + 1); }}>
-              {jobMessages.reload}
-            </button>
-          </p>
-        )}
-
-        {/* Highlighted Savings Card */}
-        <section className="job-savings-card" aria-label={jobMessages.summaryTitle}>
-          <div className="job-savings-top">
-            <div>
-              <span className="job-savings-label">{jobMessages.efficiencyLabel}</span>
-              <div className="job-savings-big">
-                {totals.reduction !== null
-                  ? `${totals.reduction}% ${jobMessages.smallerSuffix}`
-                  : isTerminal(job.status)
-                    ? statusLabel
-                    : stageLabel ?? jobMessages.queuedDescription}
-              </div>
-            </div>
-            <span className="icon-box icon-box-surface" aria-hidden="true">
-              <CompressIcon size={20} />
-            </span>
-          </div>
-          <div className="job-savings-meta">
-            <div>
-              <span>{jobMessages.sizeShortLabel}</span>
-              <strong>{totals.outputBytes === 0 ? `${formatBytes(totals.inputBytes)} → ${jobMessages.notAvailable}` : `${formatBytes(totals.inputBytes)} → ${formatBytes(totals.outputBytes)}`}</strong>
-            </div>
-            <div>
-              <span>{jobMessages.timeShortLabel}</span>
-              <strong>{totals.duration ?? jobMessages.notAvailable}</strong>
-            </div>
-            <div>
-              <span>{jobMessages.profileShortLabel}</span>
-              <strong>{compressionMetrics?.strategy ?? (compressionMetrics?.attempts ? jobMessages.attempts(compressionMetrics.attempts) : operationLabel(job.operation))}</strong>
-            </div>
-          </div>
-        </section>
-
-        {/* 4-Step Horizontal Mini-Stepper */}
-        <section className="job-stepper" aria-label={jobMessages.progressTitle}>
-          {STEPPER_ORDER.map((stepKey) => {
-            const stateKind = stepState(stepKey, job);
-            return (
-              <div className={`stepper-item stepper-item-${stateKind}`} key={stepKey}>
-                <span className="stepper-dot" aria-hidden="true">
-                  {stateKind === 'done' ? <CheckIcon size={13} /> : STEPPER_ORDER.indexOf(stepKey) + 1}
-                </span>
-                <span className="stepper-label">{jobMessages.stepperLabels[stepKey]}</span>
-              </div>
-            );
-          })}
-        </section>
-
-        {/* Warnings */}
-        {otherWarnings.length > 0 && (
-          <section className="job-warning-panel" aria-labelledby="job-warning-title">
-            <h2 id="job-warning-title">{jobMessages.warningTitle}</h2>
-            <ul>
-              {otherWarnings.map((warning) => (
-                <li key={`${warning.code}-${warning.message}`}><strong>{warning.message}</strong></li>
-              ))}
-            </ul>
-          </section>
-        )}
-
-        {/* Failure / Cancelled Panel */}
-        {(job.status === 'FAILED' || job.status === 'CANCELLED') && (
-          <section className="job-failure-panel" role="alert" aria-labelledby="job-failure-title">
-            <h2 id="job-failure-title">{jobMessages.failureTitle}</h2>
-            <p>{job.error?.message ?? statusLabel}</p>
-            <p className="tool-muted">{suggestionFor(job.error?.code)}</p>
-            {canRetry && (
-              <button type="button" className="button-primary job-retry" disabled={action !== null} onClick={() => void runAction('retry')}>
-                <RefreshIcon size={16} />
-                <span>{action === 'retry' ? jobMessages.retrying : jobMessages.retry}</span>
-              </button>
-            )}
-          </section>
-        )}
-
-        {/* File Hasil + Collapsible File Sumber */}
-        <section className="job-card" aria-labelledby="job-output-title">
-          <div className="job-results-header">
-            <h2 id="job-output-title">{jobMessages.resultFilesTitle} ({job.outputs.length})</h2>
-            {job.outputs.length > 0 && <span>{jobMessages.clickToPreview}</span>}
-          </div>
-
-          {job.outputs.length === 0 ? (
-            <>
-              <p className="tool-muted" style={{ margin: 0 }}>{jobMessages.noOutputs}</p>
-              <ul className="job-file-status-list">
-                {job.inputs.map((file) => {
-                  const fStatus = progressStatus(file, job);
-                  return (
-                    <li className="job-file-status-item" key={file.id}>
-                      <span className="job-file-name" title={file.name}>{file.name}</span>
-                      <span className={`job-file-status job-file-status-${fStatus}`}>{jobMessages.fileProgressStatus[fStatus]}</span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </>
-          ) : (
-            <ul className="job-result-list">
-              {job.outputs.map((file) => {
-                const isActive = (activePdfOutput?.id === file.id) || (activeImageOutput?.id === file.id);
-                const matchingInput = file.sourceFileId ? job.inputs.find((item) => item.id === file.sourceFileId) : undefined;
-                const fileReduction = matchingInput && matchingInput.sizeBytes > 0 && file.sizeBytes > 0
-                  ? Math.max(0, Math.round((1 - file.sizeBytes / matchingInput.sizeBytes) * 100))
-                  : null;
-                return (
-                  <li
-                    key={file.id}
-                    className={isActive ? 'job-result-item job-result-item-active' : 'job-result-item'}
-                    onClick={() => setSelectedOutputId(file.id)}
-                  >
-                    <div className="job-result-left">
-                      <OutputFileIcon mime={file.mime} />
-                      <div className="job-result-info">
-                        <p className="job-result-name" title={file.name}>{file.name}</p>
-                        <div className="job-result-meta">
-                          <span>{formatBytes(file.sizeBytes)}</span>
-                          {fileReduction !== null && fileReduction > 0 && (
-                            <span className="status-pill status-pill-teal" style={{ padding: '0.1rem 0.45rem', fontSize: '0.68rem' }}>
-                              −{fileReduction}%
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                    <a
-                      className="button-secondary"
-                      style={{ minHeight: '2.15rem', padding: '0.3rem 0.7rem', fontSize: '0.78rem', flexShrink: 0 }}
-                      href={`/api/files/${encodeURIComponent(file.id)}/download`}
-                      onClick={(event) => event.stopPropagation()}
-                    >
-                      <DownloadIcon size={14} />
-                      <span>{jobMessages.download}</span>
-                    </a>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-
-          <details className="job-source-details">
-            <summary>
-              <span>{jobMessages.sourceTitle} ({job.inputs.length})</span>
-              <ChevronDownIcon size={17} className="details-chevron" />
-            </summary>
-            <ul className="job-source-list">
-              {job.inputs.map((file) => (
-                <li key={file.id}>
-                  <span title={file.name}>{file.name}</span>
-                  <span>{formatBytes(file.sizeBytes)}</span>
-                </li>
-              ))}
-            </ul>
-          </details>
-        </section>
+  const headerAndActionsCard = (
+    <section className="job-card" aria-labelledby="job-title">
+      <div className="job-card-head">
+        <div>
+          <span className="job-card-eyebrow">{jobMessages.eyebrow}</span>
+          <h1 id="job-title">#{shortId} — {operationLabel(job.operation)}</h1>
+        </div>
+        <span className={statusPillClass(job.status)} role="status" aria-live="polite">
+          <span className={activeJob ? 'status-pill-dot status-pill-dot-pulse' : 'status-pill-dot'} aria-hidden="true" />
+          {statusLabel}
+        </span>
       </div>
 
-      {hasPreviewPane && (
+      <div className="job-head-actions">
+        <Link className="button-secondary" href="/">
+          <ArrowLeftIcon size={16} />
+          <span>{jobMessages.backHome}</span>
+        </Link>
+        {job.status === 'COMPLETED' && job.outputs.length > 0 && (
+          <a className="button-primary" href={`/api/jobs/${encodeURIComponent(job.id)}/archive`}>
+            <ArchiveIcon size={16} />
+            <span>{jobMessages.downloadArchive}</span>
+          </a>
+        )}
+        {canCancel && (
+          <button
+            type="button"
+            className="button-secondary"
+            disabled={action !== null}
+            onClick={() => void runAction('cancel')}
+          >
+            {action === 'cancel' ? jobMessages.cancelling : jobMessages.cancel}
+          </button>
+        )}
+      </div>
+    </section>
+  );
+
+  const liveProgressCard = activeJob ? (
+    <section
+      className={elapsedSeconds >= LONG_RUNNING_SECONDS ? 'job-live-banner job-live-banner-slow' : 'job-live-banner'}
+      aria-live="polite"
+      aria-label={jobMessages.progressTitle}
+    >
+      <div className="job-live-top">
+        <div className="job-live-title-wrap">
+          <span className="job-spinner" aria-hidden="true" />
+          <div>
+            <h2>{job.status === 'QUEUED' ? jobMessages.queuedTitle : (stageLabel ?? jobMessages.progressTitle)}</h2>
+            <p>{elapsedSeconds >= LONG_RUNNING_SECONDS ? jobMessages.runningLongHint : jobMessages.runningHint}</p>
+          </div>
+        </div>
+        <span className="job-elapsed-badge">
+          <ClockIcon size={13} />
+          <span>{formatElapsedClock(elapsedSeconds)}</span>
+        </span>
+      </div>
+      <div
+        className="job-live-track"
+        role="progressbar"
+        aria-label={jobMessages.indeterminateProgress}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={progressPercent ?? undefined}
+      >
+        {progressPercent !== null ? (
+          <div className="job-live-fill" style={{ width: `${progressPercent}%` }} />
+        ) : (
+          <div className="job-live-indeterminate" />
+        )}
+      </div>
+      {hasDeterminateProgress && (
+        <p className="job-live-sub">{jobMessages.fileProgressCount(completedInputs, job.inputs.length)} ({progressPercent}%)</p>
+      )}
+    </section>
+  ) : null;
+
+  const summaryCard = (
+    <section className="job-savings-card" aria-label={jobMessages.summaryTitle}>
+      <div className="job-savings-top">
+        <div>
+          <span className="job-savings-label">{summaryLabel}</span>
+          <div className="job-savings-big">{summaryHeadline}</div>
+        </div>
+        <span className="icon-box icon-box-surface" aria-hidden="true">
+          {isCompressionOp ? <CompressIcon size={20} /> : <FileDocIcon size={20} />}
+        </span>
+      </div>
+      <div className="job-savings-meta">
+        <div>
+          <span>{jobMessages.sizeShortLabel}</span>
+          <strong>{totals.outputBytes === 0 ? `${formatBytes(totals.inputBytes)} → ${jobMessages.notAvailable}` : `${formatBytes(totals.inputBytes)} → ${formatBytes(totals.outputBytes)}`}</strong>
+        </div>
+        <div>
+          <span>{jobMessages.timeShortLabel}</span>
+          <strong>{activeJob ? formatElapsedClock(elapsedSeconds) : (totals.duration ?? jobMessages.notAvailable)}</strong>
+        </div>
+        <div>
+          <span>{jobMessages.profileShortLabel}</span>
+          <strong>{compressionMetrics?.strategy ?? (compressionMetrics?.attempts ? jobMessages.attempts(compressionMetrics.attempts) : operationLabel(job.operation))}</strong>
+        </div>
+      </div>
+    </section>
+  );
+
+  const stepperCard = (
+    <section className="job-stepper" aria-label={jobMessages.progressTitle}>
+      {STEPPER_ORDER.map((stepKey) => {
+        const stateKind = stepState(stepKey, job);
+        return (
+          <div className={`stepper-item stepper-item-${stateKind}`} key={stepKey}>
+            <span className="stepper-dot" aria-hidden="true">
+              {stateKind === 'done'
+                ? <CheckIcon size={13} />
+                : stateKind === 'failed'
+                  ? <AlertCircleIcon size={13} />
+                  : STEPPER_ORDER.indexOf(stepKey) + 1}
+            </span>
+            <span className="stepper-label">{jobMessages.stepperLabels[stepKey]}</span>
+          </div>
+        );
+      })}
+    </section>
+  );
+
+  const filesCard = (
+    <section className="job-card" aria-labelledby="job-output-title">
+      <div className="job-results-header">
+        <h2 id="job-output-title">{jobMessages.resultFilesTitle} ({job.outputs.length})</h2>
+        {job.outputs.length > 0 && hasSinglePreviewPane && <span>{jobMessages.clickToPreview}</span>}
+      </div>
+
+      {job.outputs.length === 0 ? (
+        <>
+          <p className="tool-muted" style={{ margin: 0 }}>{jobMessages.noOutputs}</p>
+          <ul className="job-file-status-list">
+            {job.inputs.map((file) => {
+              const fStatus = progressStatus(file, job);
+              return (
+                <li className="job-file-status-item" key={file.id}>
+                  <span className="job-file-name" title={file.name}>{file.name}</span>
+                  <span className={`job-file-status job-file-status-${fStatus}`}>{jobMessages.fileProgressStatus[fStatus]}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      ) : (
+        <ul className="job-result-list">
+          {job.outputs.map((file) => {
+            const isActive = hasSinglePreviewPane && ((activePdfOutput?.id === file.id) || (activeImageOutput?.id === file.id));
+            const matchingInput = file.sourceFileId ? job.inputs.find((item) => item.id === file.sourceFileId) : undefined;
+            const fileReduction = isCompressionOp && matchingInput && matchingInput.sizeBytes > 0 && file.sizeBytes > 0 && file.sizeBytes < matchingInput.sizeBytes
+              ? Math.round((1 - file.sizeBytes / matchingInput.sizeBytes) * 100)
+              : null;
+            return (
+              <li
+                key={file.id}
+                className={isActive ? 'job-result-item job-result-item-active' : 'job-result-item'}
+                onClick={hasSinglePreviewPane ? () => setSelectedOutputId(file.id) : undefined}
+              >
+                <div className="job-result-left">
+                  <OutputFileIcon mime={file.mime} />
+                  <div className="job-result-info">
+                    <p className="job-result-name" title={file.name}>{file.name}</p>
+                    <div className="job-result-meta">
+                      <span>{formatBytes(file.sizeBytes)}</span>
+                      {fileReduction !== null && fileReduction > 0 && (
+                        <span className="status-pill status-pill-teal" style={{ padding: '0.1rem 0.45rem', fontSize: '0.68rem' }}>
+                          −{fileReduction}%
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <a
+                  className="button-secondary"
+                  style={{ minHeight: '2.15rem', padding: '0.3rem 0.7rem', fontSize: '0.78rem', flexShrink: 0 }}
+                  href={`/api/files/${encodeURIComponent(file.id)}/download`}
+                  onClick={(event) => event.stopPropagation()}
+                >
+                  <DownloadIcon size={14} />
+                  <span>{jobMessages.download}</span>
+                </a>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      <details className="job-source-details">
+        <summary>
+          <span>{jobMessages.sourceTitle} ({job.inputs.length})</span>
+          <ChevronDownIcon size={17} className="details-chevron" />
+        </summary>
+        <ul className="job-source-list">
+          {job.inputs.map((file) => (
+            <li key={file.id}>
+              <span title={file.name}>{file.name}</span>
+              <span>{formatBytes(file.sizeBytes)}</span>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </section>
+  );
+
+  const alertsBlock = (
+    <>
+      {error !== null && (
+        <p className="job-inline-error" role="alert">
+          {error}{' '}
+          <button type="button" className="job-inline-retry" onClick={() => { setState('loading'); setError(null); setReloadKey((key) => key + 1); }}>
+            {jobMessages.reload}
+          </button>
+        </p>
+      )}
+      {otherWarnings.length > 0 && (
+        <section className="job-warning-panel" aria-labelledby="job-warning-title">
+          <h2 id="job-warning-title">{jobMessages.warningTitle}</h2>
+          <ul>
+            {otherWarnings.map((warning) => (
+              <li key={`${warning.code}-${warning.message}`}><strong>{warning.message}</strong></li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {(job.status === 'FAILED' || job.status === 'CANCELLED') && (
+        <section className="job-failure-panel" role="alert" aria-labelledby="job-failure-title">
+          <h2 id="job-failure-title">{jobMessages.failureTitle}</h2>
+          <p>{job.error?.message ?? statusLabel}</p>
+          <p className="tool-muted">{suggestionFor(job.error?.code)}</p>
+          {canRetry && (
+            <button type="button" className="button-primary job-retry" disabled={action !== null} onClick={() => void runAction('retry')}>
+              <RefreshIcon size={16} />
+              <span>{action === 'retry' ? jobMessages.retrying : jobMessages.retry}</span>
+            </button>
+          )}
+        </section>
+      )}
+    </>
+  );
+
+  // For side-by-side OfficeComparison, put summary/files neatly on top and give the comparison panel FULL width.
+  if (hasOfficeComparison && officeOutput !== undefined && officePreview !== undefined && officeInput !== undefined && (job.operation === 'pdf.to_docx' || job.operation === 'pdf.to_xlsx')) {
+    return (
+      <div className="job-comparison-layout">
+        <div className="job-top-grid">
+          <div className="job-left-pane">
+            {headerAndActionsCard}
+            {stepperCard}
+          </div>
+          <div className="job-left-pane">
+            {summaryCard}
+            {filesCard}
+          </div>
+        </div>
+        {alertsBlock}
+        <OfficeComparison
+          input={officeInput}
+          output={officeOutput}
+          preview={officePreview}
+          operation={job.operation}
+          sourcePageCount={typeof officeComparisonMetrics.sourcePageCount === 'number' ? officeComparisonMetrics.sourcePageCount : undefined}
+          resultPageCount={typeof officeComparisonMetrics.resultPageCount === 'number' ? officeComparisonMetrics.resultPageCount : officePreview.pageCount}
+          sourceRuledTableCount={typeof officeComparisonMetrics.sourceRuledTableCount === 'number' ? officeComparisonMetrics.sourceRuledTableCount : undefined}
+          resultItemCount={typeof officeComparisonMetrics.docxTableCount === 'number' ? officeComparisonMetrics.docxTableCount : typeof officeComparisonMetrics.xlsxSheetCount === 'number' ? officeComparisonMetrics.xlsxSheetCount : undefined}
+          fidelityWarning={fidelityWarning?.message ?? jobMessages.officeComparison.fidelityWarning}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className={hasSinglePreviewPane ? 'job-studio-grid' : 'job-left-pane'} style={hasSinglePreviewPane ? undefined : { maxWidth: '50rem', margin: '0 auto' }}>
+      <div className="job-left-pane">
+        {headerAndActionsCard}
+        {liveProgressCard}
+        {alertsBlock}
+        {summaryCard}
+        {stepperCard}
+        {filesCard}
+      </div>
+
+      {hasSinglePreviewPane && (
         <div className="job-right-pane">
           {job.status === 'COMPLETED' && activePdfOutput !== undefined && (
             <PdfViewer
               fileUrl={`/api/files/${encodeURIComponent(activePdfOutput.id)}/preview`}
               fileName={activePdfOutput.name}
               pageCount={activePdfOutput.pageCount}
-            />
-          )}
-
-          {hasOfficeComparison && officeOutput !== undefined && officePreview !== undefined && officeInput !== undefined && (job.operation === 'pdf.to_docx' || job.operation === 'pdf.to_xlsx') && (
-            <OfficeComparison
-              input={officeInput}
-              output={officeOutput}
-              preview={officePreview}
-              operation={job.operation}
-              sourcePageCount={typeof officeComparisonMetrics.sourcePageCount === 'number' ? officeComparisonMetrics.sourcePageCount : undefined}
-              resultPageCount={typeof officeComparisonMetrics.resultPageCount === 'number' ? officeComparisonMetrics.resultPageCount : officePreview.pageCount}
-              sourceRuledTableCount={typeof officeComparisonMetrics.sourceRuledTableCount === 'number' ? officeComparisonMetrics.sourceRuledTableCount : undefined}
-              resultItemCount={typeof officeComparisonMetrics.docxTableCount === 'number' ? officeComparisonMetrics.docxTableCount : typeof officeComparisonMetrics.xlsxSheetCount === 'number' ? officeComparisonMetrics.xlsxSheetCount : undefined}
-              fidelityWarning={fidelityWarning?.message ?? jobMessages.officeComparison.fidelityWarning}
             />
           )}
 
