@@ -378,7 +378,9 @@ Cara membaca:
 - Bukti runtime terisolasi: PDF memuat `STATIC_RENDER_CONTENT`, tidak memuat `JAVASCRIPT_EXECUTED_SENTINEL`; request metadata dicatat Gotenberg sebagai diblokir oleh Chromium deny-list, dan preview satu halaman tersedia.
 
 ### M5-08 PDF → TXT (S)
-- [ ] Ekstraksi teks (Poppler `pdftotext`) dengan opsi mempertahankan layout; PDF scan → saran OCR.
+- [x] Ekstraksi teks PDF lewat Poppler `pdftotext`; opsi `preserveLayout` mempertahankan tata letak.
+- [x] PDF scan/teks minim menghasilkan saran OCR (`OCR_SUGGESTED`); OCR tidak dijalankan otomatis.
+- Bukti smoke test worker Docker ARM64 (2026-12-23, commit `41b0f8d`): adapter memproses PDF dua kolom dan mengekstrak kedua penanda dengan jarak kolom; PDF gambar-saja menghasilkan TXT valid tanpa karakter huruf/angka dan warning `OCR_SUGGESTED`. Kedua output memakai nama `.txt`; status lulus.
 
 ### M5-09 Input SVG (S)
 - [x] Operasi khusus `image.svg_to_raster` menerima satu SVG maksimal 2 MiB dan hanya output PNG/WEBP; allowlist menolak SVG untuk `noop.copy`, ZIP, dan operasi lain.

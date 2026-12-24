@@ -179,6 +179,8 @@ Update image engine (Gotenberg, Ghostscript, base image): bangun ulang, jalankan
 
 **Rollout durasi M4-04 (2026-12-22 14:28 UTC):** worker ARM64 dibangun ulang dari source yang menyimpan `metrics.durationMs`, lalu hanya service `worker` direkreasi; tidak ada migration atau perubahan volume/data. Image aktif `sha256:e96becfe70a3d65411402b8c8b128fb2d7941c949dc105d3ee9487a13eaf3a56` healthy; image sebelum perubahan dipertahankan sebagai `berkasly-worker:m4-before-duration-20261222`. Query setelah rollout belum menemukan job sukses baru dan tidak ada file input tersimpan di production saat pemeriksaan, jadi M4-04 masih menunggu satu job nyata pasca-rollout. Jangan membuat record atau input sintetis hanya untuk menutup gate.
 
+**Rollout M5-08 PDF → TXT (2026-12-23 13:13 UTC):** source commit `41b0f8dea16f9e1aed2535d675266455a3ae0a29` disinkronkan ke checkout production `/home/ubuntu/berkasly-m4-01`; image web, worker, dan Gotenberg dibangun di VPS `aarch64` dan service tersebut direkreasi. Worker `berkasly-worker:latest` aktif pada `linux/arm64`; QPDF 11.3.0 dan Poppler 22.12.0 tersedia. Semua service Compose healthy. Smoke lewat adapter `pdf.to_txt` di worker menggunakan PDF dua kolom sintetis (teks terbaca dan kolom tetap terpisah dengan `preserveLayout=true`) serta PDF gambar-saja (TXT valid, 0 karakter huruf/angka, warning `OCR_SUGGESTED`; OCR tidak dipanggil). Tidak ada migration atau perubahan data production; image pra-rollout web/worker/Gotenberg ditandai `m5-08-predeploy-20261223` untuk rollback.
+
 ## 8. Operasi harian
 
 ```bash
