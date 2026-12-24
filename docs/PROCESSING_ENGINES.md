@@ -150,6 +150,7 @@ gs -sDEVICE=pdfwrite -dCompatibilityLevel=1.4 -dPDFSETTINGS=<preset>
 ### 3.8 Arsip
 - Buat ZIP secara stream; hindari memuat semua ke memori. Nama entri disanitasi (tanpa path absolut/`..`), duplikat diberi akhiran.
 - Ekstrak: tolak entri dengan `..`, path absolut, symlink; hitung total ukuran dan rasio sebelum menulis; berhenti di batas.
+- Gambar hasil ekstraksi mendapat thumbnail privat per file. ZIP sumber tidak dipreview sebagai gambar.
 
 ## 4. Algoritma kompres ke ukuran target (`compress.target_size`)
 

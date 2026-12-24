@@ -3,10 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
+import { buffer as readBuffer } from 'node:stream/consumers';
 
 import {
   AdapterRegistry,
   AppError,
+  archiveZipExtractAdapter,
   createLogger,
   ErrorCode,
   LocalStorageDriver,
@@ -264,13 +266,13 @@ function crc32(bytes: Buffer): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function officePackage(entries: readonly { name: string; contents: string }[]): Buffer {
+function zipPackage(entries: readonly { name: string; contents: string | Buffer }[]): Buffer {
   const locals: Buffer[] = [];
   const central: Buffer[] = [];
   let localOffset = 0;
   for (const entry of entries) {
     const name = Buffer.from(entry.name, 'utf8');
-    const contents = Buffer.from(entry.contents, 'utf8');
+    const contents = typeof entry.contents === 'string' ? Buffer.from(entry.contents, 'utf8') : entry.contents;
     const crc = crc32(contents);
     const local = Buffer.alloc(30 + name.length + contents.length);
     local.writeUInt32LE(0x04034b50, 0);
@@ -307,14 +309,14 @@ function officePackage(entries: readonly { name: string; contents: string }[]): 
 }
 
 function docxPackage(): Buffer {
-  return officePackage([
+  return zipPackage([
     { name: '[Content_Types].xml', contents: '<Types><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>' },
     { name: 'word/document.xml', contents: '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:tbl></w:tbl><w:tbl></w:tbl></w:body></w:document>' }
   ]);
 }
 
 function openDocumentPackage(mime: string, contentSize = 64): Buffer {
-  return officePackage([
+  return zipPackage([
     { name: 'mimetype', contents: mime },
     { name: 'content.xml', contents: 'x'.repeat(contentSize) }
   ]);
@@ -328,7 +330,7 @@ function largeOdtPackage(): Buffer {
 }
 
 function xlsxPackage(): Buffer {
-  return officePackage([
+  return zipPackage([
     { name: '[Content_Types].xml', contents: '<Types><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>' },
     { name: 'xl/workbook.xml', contents: '<workbook><sheets><sheet name="Table1" sheetId="1"/><sheet name="Table2" sheetId="2"/></sheets></workbook>' },
     { name: 'xl/worksheets/sheet1.xml', contents: '<worksheet/>' },
@@ -1264,6 +1266,42 @@ describe('processJob', () => {
       expect(fixture.state.job.metrics).toMatchObject({ attempts: 2, finalBytes: 120 });
       expect(await isPresent(fixture.workDir)).toBe(false);
     } finally { await fixture.cleanup(); }
+  });
+
+  it('extracts mixed ZIP contents and persists a distinct thumbnail for each image', async () => {
+    const png = await sharp({ create: { width: 12, height: 8, channels: 3, background: '#f00' } }).png().toBuffer();
+    const jpeg = await sharp({ create: { width: 8, height: 12, channels: 3, background: '#00f' } }).jpeg().toBuffer();
+    const fixture = await makeFixture(archiveZipExtractAdapter, {
+      operation: 'archive.zip_extract',
+      originalName: 'campuran.zip',
+      mime: 'application/zip',
+      fixtureBytes: zipPackage([
+        { name: 'foto.png', contents: png },
+        { name: 'foto.jpg', contents: jpeg },
+        { name: 'catatan.txt', contents: 'Catatan arsip.' }
+      ])
+    });
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'archive.zip_extract' }, fixture.dependencies);
+      const outputs = fixture.state.outputs.filter((file) => file.role === FileRole.OUTPUT);
+      const previews = fixture.state.outputs.filter((file) => file.role === FileRole.PREVIEW);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      expect(outputs.map((file) => file.originalName)).toEqual(['foto.png', 'foto.jpg', 'catatan.txt']);
+      expect(previews).toHaveLength(2);
+      for (const [name, width, height] of [['foto.png', 12, 8], ['foto.jpg', 8, 12]] as const) {
+        const output = outputs.find((file) => file.originalName === name);
+        const preview = previews.find((file) => file.sourceFileId === output?.id);
+        expect(preview).toMatchObject({ mime: 'image/webp', width, height });
+        const bytes = await readBuffer(await fixture.storage.getStream(String(preview?.storageKey)));
+        expect(await sharp(bytes).metadata()).toMatchObject({ format: 'webp', width, height });
+      }
+      const note = outputs.find((file) => file.originalName === 'catatan.txt');
+      const noteBytes = await readBuffer(await fixture.storage.getStream(String(note?.storageKey)));
+      expect(noteBytes.toString('utf8')).toBe('Catatan arsip.');
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
   });
 
   it('splits a PDF into a ZIP, persists the archive, and cleans workDir', async () => {

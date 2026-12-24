@@ -631,9 +631,10 @@ export async function processJob(
             if (previewSourcePath !== verifiedOutput.output.path) await rm(previewSourcePath, { force: true });
           }
         }
+        let needsSourceImagePreview = item.loaded.mime.startsWith('image/') && item.loaded.mime !== 'image/svg+xml';
         for (const verifiedOutput of verified) {
           if (verifiedOutput.output.role !== 'OUTPUT' || !verifiedOutput.mime.startsWith('image/')) continue;
-          if (item.loaded.mime !== 'image/svg+xml') {
+          if (needsSourceImagePreview) {
             const sourceThumbnail = await createImageThumbnail(
               item.loaded.mime === 'image/heif' ? verifiedOutput.output.path : item.loaded.path,
               item.workDir,
@@ -648,13 +649,14 @@ export async function processJob(
             });
             sourcePreview.sourceFileId = item.file.id;
             previews.push(sourcePreview);
+            needsSourceImagePreview = false;
           }
 
           const outputThumbnail = await createImageThumbnail(
             verifiedOutput.output.path,
             item.workDir,
             verifiedOutput.output.suggestedName,
-            `${job.id}-${item.file.id}-output`,
+            `output-${previews.length}`,
             abort.controller.signal,
             dependencies.config.MAX_IMAGE_MEGAPIXELS * 1_000_000
           );
