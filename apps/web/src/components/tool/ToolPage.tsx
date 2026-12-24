@@ -17,7 +17,8 @@ import {
   SlidersIcon
 } from '../ui/Icons';
 import { messages } from '../../messages/id';
-import { useBeforeUnload } from '../ui/use-before-unload';
+import ConfirmDialog from '../ui/ConfirmDialog';
+import { useNavigationGuard } from '../ui/use-navigation-guard';
 
 function initialOptions(tool: ToolDefinition): Record<string, unknown> {
   return Object.fromEntries(Object.entries(tool.options.properties).flatMap(([name, property]) => property.default === undefined ? [] : [[name, property.default]]));
@@ -89,7 +90,15 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
   const [error, setError] = useState<string | null>(null);
   const [pageOrderReady, setPageOrderReady] = useState(false);
   const [redirectingToJob, setRedirectingToJob] = useState(false);
-  useBeforeUnload(!redirectingToJob && (submitting || uploadedFiles.length > 0));
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const shouldGuardLeave = !redirectingToJob && (uploadingFiles || submitting || uploadedFiles.length > 0);
+  const navigateTo = useCallback((href: string) => {
+    router.push(href);
+  }, [router]);
+  const { pendingAction, confirmLeave, cancelLeave } = useNavigationGuard({
+    active: shouldGuardLeave,
+    onNavigate: navigateTo
+  });
   const onUploadedFilesChange = useCallback((files: UploadedFile[]) => {
     setUploadedFiles(files);
     if (tool.operation === 'pdf.reorder') setPageOrderReady(false);
@@ -178,6 +187,7 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
             maxBytes={tool.maxUploadMb * 1024 * 1024}
             hint={uploadHint}
             onUploadedFilesChange={onUploadedFilesChange}
+            onActiveUploadChange={setUploadingFiles}
             reorderable={tool.operation === 'pdf.merge'}
             dropzoneTitle={messages.upload.choose}
             dropzoneSubtitle={messages.tool.dropzoneSubtitle}
@@ -279,6 +289,17 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
           </div>
         </aside>
       </form>
+
+      <ConfirmDialog
+        open={pendingAction !== null}
+        tone="default"
+        title={pendingAction?.type === 'reload' ? messages.tool.leaveGuard.reloadTitle : messages.tool.leaveGuard.navigateTitle}
+        description={uploadingFiles ? messages.tool.leaveGuard.uploadingDescription : messages.tool.leaveGuard.unsentDescription}
+        confirmLabel={pendingAction?.type === 'reload' ? messages.tool.leaveGuard.confirmReload : messages.tool.leaveGuard.confirmLeave}
+        cancelLabel={messages.tool.leaveGuard.stay}
+        onConfirm={confirmLeave}
+        onCancel={cancelLeave}
+      />
     </>
   );
 }

@@ -102,6 +102,7 @@ export interface DropzoneProps {
   maxBytes?: number;
   hint?: string;
   onUploadedFilesChange?: (files: UploadedFile[]) => void;
+  onActiveUploadChange?: (active: boolean) => void;
   onItemsChange?: (items: UploadItem[], actions: DropzoneQueueActions) => void;
   reorderable?: boolean;
   variant?: 'default' | 'bento' | 'compact';
@@ -152,6 +153,7 @@ export default function Dropzone({
   maxBytes = DEFAULT_MAX_BYTES,
   hint,
   onUploadedFilesChange,
+  onActiveUploadChange,
   onItemsChange,
   reorderable = false,
   variant = 'default',
@@ -165,7 +167,12 @@ export default function Dropzone({
   const [dragging, setDragging] = useState(false);
 
   const hasActiveUpload = items.some((item) => item.state === 'uploading' || item.state === 'pending');
-  useBeforeUnload(hasActiveUpload);
+  useBeforeUnload(onActiveUploadChange === undefined && hasActiveUpload);
+
+  useEffect(() => {
+    if (onActiveUploadChange === undefined) return;
+    onActiveUploadChange(hasActiveUpload);
+  }, [hasActiveUpload, onActiveUploadChange]);
 
   useEffect(() => {
     if (onUploadedFilesChange === undefined) return;

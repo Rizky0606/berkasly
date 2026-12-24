@@ -258,6 +258,15 @@ export const messages = {
     maxFilesLabel: 'Jumlah file',
     maxSize: (maxMb: number) => `Maks. ${maxMb} MB/file`,
     maxFilesBadge: (maxFiles: number) => `Maks. ${maxFiles} file`,
+    leaveGuard: {
+      reloadTitle: 'Muat ulang halaman?',
+      navigateTitle: 'Tinggalkan halaman ini?',
+      uploadingDescription: 'Ada file yang masih diunggah. Jika Anda melanjutkan, proses unggahan yang sedang berjalan akan dibatalkan.',
+      unsentDescription: 'File yang sudah Anda pilih belum diproses. Jika Anda keluar atau memuat ulang, daftar file ini akan hilang dari halaman.',
+      confirmReload: 'Tetap muat ulang',
+      confirmLeave: 'Tetap keluar',
+      stay: 'Tetap di halaman'
+    },
     uploadHint: (maxMb: number, maxFiles: number) => `Format sesuai alat ini, maksimal ${maxMb} MB per file dan ${maxFiles} file.`,
     selectedFiles: (count: number) => `${count} file siap diproses`,
     noFileSelected: 'Belum ada file yang selesai diunggah.',

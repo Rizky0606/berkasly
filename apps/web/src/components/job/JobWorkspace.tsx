@@ -7,7 +7,6 @@ import { useEffect, useMemo, useState } from 'react';
 import type { FileDto } from '../../lib/files/service.js';
 import type { JobDto } from '../../lib/jobs/service.js';
 import { messages } from '../../messages/id';
-import { useBeforeUnload } from '../ui/use-before-unload';
 import {
   AlertCircleIcon,
   ArchiveIcon,
@@ -240,9 +239,6 @@ export default function JobWorkspace({ jobId }: Readonly<{ jobId: string }>) {
   }, [jobId, reloadKey]);
 
   const activeJob = job !== null && !isTerminal(job.status);
-
-  // Warn before accidental tab reload/close while a job is queued or running.
-  useBeforeUnload(activeJob);
 
   // Live 1-second ticker while a job is queued or running so users see clear activity.
   useEffect(() => {

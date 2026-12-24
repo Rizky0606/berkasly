@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef } from 'react';
 
-import { TrashIcon } from './Icons';
+import { AlertCircleIcon, TrashIcon } from './Icons';
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -70,8 +70,8 @@ export default function ConfirmDialog({
         aria-describedby={descriptionId}
       >
         <div className="modal-header">
-          <span className={tone === 'danger' ? 'icon-box icon-box-error' : 'icon-box icon-box-teal'} aria-hidden="true">
-            <TrashIcon size={20} />
+          <span className={tone === 'danger' ? 'icon-box icon-box-error' : 'icon-box icon-box-peach'} aria-hidden="true">
+            {tone === 'danger' ? <TrashIcon size={20} /> : <AlertCircleIcon size={20} />}
           </span>
           <div className="modal-copy">
             <h2 id={titleId}>{title}</h2>
