@@ -166,15 +166,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 .brand-mark {
   display: grid;
-  width: 2.15rem;
-  height: 2.15rem;
+  width: 2.2rem;
+  height: 2.2rem;
   place-items: center;
   border-radius: var(--radius-md);
-  background: var(--accent);
-  color: #ffffff;
-  box-shadow: var(--shadow-sm);
+  background: linear-gradient(145deg, #149187 0%, #0f766e 55%, #004d47 100%);
+  box-shadow: 0 2px 6px rgba(15, 118, 110, 0.28);
+  flex-shrink: 0;
 }
-:root[data-theme='dark'] .brand-mark { color: #0c1716; }
 .brand-name { font-size: 1.15rem; color: var(--text); }
 
 .desktop-nav {

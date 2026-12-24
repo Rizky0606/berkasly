@@ -55,7 +55,7 @@ function Brand(): ReactNode {
   return (
     <Link className="brand" href="/" aria-label={shellMessages.brandHome}>
       <span className="brand-mark" aria-hidden="true">
-        <BrandFolderIcon size={18} />
+        <BrandFolderIcon size={24} />
       </span>
       <span className="brand-name">Berkasly</span>
     </Link>

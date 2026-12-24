@@ -62,7 +62,7 @@ export default function LoginPage() {
         <div className="login-hero-bg" aria-hidden="true" />
         <div className="brand" style={{ position: 'relative', zIndex: 1 }}>
           <span className="brand-mark" aria-hidden="true">
-            <BrandFolderIcon size={20} />
+            <BrandFolderIcon size={24} />
           </span>
           <span className="brand-name">Berkasly</span>
         </div>

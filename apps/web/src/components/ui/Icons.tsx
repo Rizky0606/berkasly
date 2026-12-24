@@ -19,10 +19,20 @@ function baseProps(size: number, className?: string): SVGProps<SVGSVGElement> {
 
 export function BrandFolderIcon({ size = 20, className }: IconProps) {
   return (
-    <svg {...baseProps(size, className)}>
-      <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
-      <path d="M9 13h6" />
-      <path d="M12 10v6" />
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 128 128"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+    >
+      <rect x="24" y="32" width="56" height="72" rx="11" transform="rotate(-7 52 68)" fill="#9cf2e8" fillOpacity="0.38" />
+      <path d="M42 22h30l24 24v48c0 6.627-5.373 12-12 12H42c-6.627 0-12-5.373-12-12V34c0-6.627 5.373-12 12-12Z" fill="#ffffff" />
+      <path d="M72 22v14c0 5.523 4.477 10 10 10h14L72 22Z" fill="#9cf2e8" />
+      <path d="M48 64h32" stroke="#0f766e" strokeWidth="7" strokeLinecap="round" />
+      <path d="M48 80h15" stroke="#0f766e" strokeOpacity="0.45" strokeWidth="7" strokeLinecap="round" />
+      <circle cx="78" cy="80" r="6.5" fill="#fe932c" />
     </svg>
   );
 }

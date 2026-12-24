@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#149187" />
+      <stop offset="55%" stop-color="#0f766e" />
+      <stop offset="100%" stop-color="#004d47" />
+    </linearGradient>
+    <linearGradient id="sheetFold" x1="72" y1="26" x2="94" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ccfbf1" />
+      <stop offset="100%" stop-color="#5eead4" />
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded squircle studio badge -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)" />
+  <rect x="5" y="5" width="118" height="118" rx="27" stroke="#9cf2e8" stroke-opacity="0.22" stroke-width="2" />
+
+  <!-- Back layered sheet (symbolizing file conversion / stack) -->
+  <rect x="28" y="34" width="54" height="68" rx="10" transform="rotate(-7 55 68)" fill="#9cf2e8" fill-opacity="0.32" />
+
+  <!-- Primary crisp white document with folded corner -->
+  <path d="M44 26h28l22 22v44c0 5.523-4.477 10-10 10H44c-5.523 0-10-4.477-10-10V36c0-5.523 4.477-10 10-10Z" fill="#ffffff" />
+  <path d="M72 26v14c0 4.418 3.582 8 8 8h14L72 26Z" fill="url(#sheetFold)" />
+
+  <!-- Clean geometric compression / transform glyph -->
+  <path d="M51 64h26" stroke="#0f766e" stroke-width="5.5" stroke-linecap="round" />
+  <path d="M51 77h12" stroke="#0f766e" stroke-opacity="0.45" stroke-width="5.5" stroke-linecap="round" />
+
+  <!-- Warm peach signature studio dot -->
+  <circle cx="75" cy="77" r="5.5" fill="#fe932c" />
+</svg>
