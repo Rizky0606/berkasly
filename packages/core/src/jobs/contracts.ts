@@ -5,6 +5,7 @@ import { imageConvertOptionsSchema } from '../contracts/operations/image-convert
 import { imageResizeOptionsSchema } from '../contracts/operations/image-resize.js';
 import { imageStripMetadataOptionsSchema } from '../contracts/operations/image-strip-metadata.js';
 import { imageToPdfOptionsSchema } from '../contracts/operations/image-to-pdf.js';
+import { svgToRasterOptionsSchema } from '../contracts/operations/svg-to-raster.js';
 import { pdfCompressOptionsSchema } from '../contracts/operations/pdf-compress.js';
 import { pdfMergeOptionsSchema } from '../contracts/operations/pdf-merge.js';
 import { pdfSplitOptionsSchema } from '../contracts/operations/pdf-split.js';
@@ -66,6 +67,11 @@ export const jobCreateInputSchema = z.discriminatedUnion('operation', [
     operation: z.literal('image.to_pdf'),
     inputFileIds: z.array(z.uuid()).min(1).max(100),
     options: imageToPdfOptionsSchema.default({ pageSize: 'A4', margin: 0 })
+  }).strict(),
+  z.object({
+    operation: z.literal('image.svg_to_raster'),
+    inputFileIds: z.array(z.uuid()).length(1),
+    options: svgToRasterOptionsSchema.default({ format: 'png' })
   }).strict(),
   z.object({
     operation: z.literal('pdf.compress'),
@@ -159,7 +165,7 @@ export const jobCreateInputSchema = z.discriminatedUnion('operation', [
 export type JobCreateInput = z.infer<typeof jobCreateInputSchema>;
 export type JobOperation = JobCreateInput['operation'];
 
-export const JOB_OPERATIONS: readonly JobOperation[] = ['noop.copy', 'doc.to_pdf', 'html.to_pdf', 'image.convert', 'image.resize', 'image.compress', 'image.strip_metadata', 'image.to_pdf', 'pdf.compress', 'compress.target_size', 'pdf.merge', 'pdf.split', 'pdf.extract_pages', 'pdf.rotate', 'pdf.watermark', 'pdf.reorder', 'pdf.to_images', 'pdf.ocr', 'pdf.to_docx', 'pdf.to_xlsx', 'pdf.to_txt', 'pdf.protect', 'pdf.unlock', 'archive.zip_create', 'archive.zip_extract'];
+export const JOB_OPERATIONS: readonly JobOperation[] = ['noop.copy', 'doc.to_pdf', 'html.to_pdf', 'image.convert', 'image.resize', 'image.compress', 'image.strip_metadata', 'image.to_pdf', 'image.svg_to_raster', 'pdf.compress', 'compress.target_size', 'pdf.merge', 'pdf.split', 'pdf.extract_pages', 'pdf.rotate', 'pdf.watermark', 'pdf.reorder', 'pdf.to_images', 'pdf.ocr', 'pdf.to_docx', 'pdf.to_xlsx', 'pdf.to_txt', 'pdf.protect', 'pdf.unlock', 'archive.zip_create', 'archive.zip_extract'];
 
 export function resourceClassForOperation(operation: JobOperation, inputMimes: readonly string[] = []): 'heavy' | 'light' {
   if (operation === 'doc.to_pdf' || operation === 'html.to_pdf' || operation === 'pdf.compress' || operation === 'pdf.ocr' || operation === 'pdf.to_docx' || operation === 'pdf.to_xlsx') return 'heavy';

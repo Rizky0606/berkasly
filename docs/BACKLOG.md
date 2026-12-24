@@ -381,8 +381,10 @@ Cara membaca:
 - [ ] Ekstraksi teks (Poppler `pdftotext`) dengan opsi mempertahankan layout; PDF scan → saran OCR.
 
 ### M5-09 Input SVG (S)
-- [ ] SVG hanya di-raster ke PNG/WEBP di worker; script/eksternal diabaikan; tidak pernah disajikan mentah (S-06).
-- [ ] Batas dimensi hasil raster.
+- [x] Operasi khusus `image.svg_to_raster` menerima satu SVG maksimal 2 MiB dan hanya output PNG/WEBP; allowlist menolak SVG untuk `noop.copy`, ZIP, dan operasi lain.
+- [x] XML ketat menolak malformed XML, DOCTYPE/entity kustom, dan merebuild geometri primitif; script, event, CSS, URL/referensi, `foreignObject`, filter, gradient, pattern, image, dan animasi diabaikan tanpa melewatkan sumber ke Sharp. SVG mentah tidak dipreview/disajikan.
+- [x] Sisi output dibatasi 10.000 px dan total piksel mengikuti konfigurasi; worker memverifikasi ulang dimensi sebelum persistence.
+- [ ] ARM64 build/runtime smoke dan benchmark belum dilakukan; local automated tests tidak menggantikan bukti ARM64.
 
 ---
 

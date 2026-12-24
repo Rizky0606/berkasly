@@ -35,10 +35,12 @@ describe('web workspace', () => {
       'ods-to-pdf',
       'odp-to-pdf',
       'rtf-to-pdf',
+      'html-to-pdf',
       'convert-image',
       'heic-to-jpg',
       'heic-to-webp',
       'image-to-pdf',
+      'svg-to-raster',
       'resize-image',
       'compress-image',
       'strip-image-metadata',
@@ -57,6 +59,7 @@ describe('web workspace', () => {
       'ocr-pdf',
       'pdf-to-docx',
       'pdf-to-xlsx',
+      'pdf-to-txt',
       'create-zip',
       'extract-zip'
     ]);

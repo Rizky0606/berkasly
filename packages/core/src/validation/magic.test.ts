@@ -4,7 +4,7 @@ import { deflateRawSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 
 import { ErrorCode } from '../errors.js';
-import { assertAllowedFile } from './allowlist.js';
+import { assertAllowedFile, OPERATION_ALLOWLIST } from './allowlist.js';
 import { inspectFile } from './inspect.js';
 import { detectMagicBytes, detectMagicBytesFromParts, FileType, MAX_MAGIC_SCAN_BYTES } from './magic.js';
 
@@ -71,6 +71,24 @@ describe('detectMagicBytes', () => {
     expect(detectMagicBytes(bytes)).toMatchObject({ type, mime });
   });
 
+  it('detects SVG only at the document root, including the bounded prefix path', () => {
+    const markup = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    expect(detectMagicBytes(Buffer.from(markup))).toMatchObject({ type: FileType.SVG, mime: 'image/svg+xml' });
+    expect(detectMagicBytes(Buffer.from('ordinary text with <svg inline>'))).toMatchObject({ type: FileType.TXT });
+    const prefix = Buffer.from('<?xml version="1.0"?>\n' + markup);
+    expect(detectMagicBytesFromParts(prefix, Buffer.alloc(0), MAX_MAGIC_SCAN_BYTES + 1)).toMatchObject({ type: FileType.SVG });
+  });
+
+  it.each([
+    ['DOCTYPE SVG', '<!DOCTYPE svg [<!ENTITY x "blocked">]><svg xmlns="http://www.w3.org/2000/svg"/>'],
+    ['XML declaration and comment before DOCTYPE', '<?xml version="1.0"?>\n<!--prolog--><!DOCTYPE svg><svg xmlns="http://www.w3.org/2000/svg"/>'],
+    ['custom declaration and comment prolog', '<?xml version="1.0" encoding="UTF-8"?>\n<!--prolog--><svg xmlns="http://www.w3.org/2000/svg"/>']
+  ])('classifies %s as SVG', (_name, source) => {
+    const bytes = Buffer.from(source);
+    expect(detectMagicBytes(bytes)).toMatchObject({ type: FileType.SVG, mime: 'image/svg+xml' });
+    expect(detectMagicBytesFromParts(bytes.subarray(0, MAX_MAGIC_SCAN_BYTES), Buffer.alloc(0), MAX_MAGIC_SCAN_BYTES + 1))
+      .toMatchObject({ type: FileType.SVG, mime: 'image/svg+xml' });
+  });
   it('recognizes an uploaded HTML document that references metadata without treating plain text as HTML', async () => {
     const fixture = await readFile(new URL('../../../../tests/fixtures/html-to-pdf-metadata.html', import.meta.url));
 
@@ -127,6 +145,16 @@ describe('inspectFile and operation allowlists', () => {
     expect(() => assertAllowedFile('archive.zip_create', html)).not.toThrow();
   });
 
+  it('allows SVG only for the dedicated SVG raster operation', () => {
+    const svg = detectMagicBytes(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>'));
+    expect(() => assertAllowedFile('image.svg_to_raster', svg)).not.toThrow();
+    expect(() => assertAllowedFile('noop.copy', svg)).toThrowError(expect.objectContaining({ code: ErrorCode.TYPE_MISMATCH }));
+    expect(() => assertAllowedFile('archive.zip_create', svg)).toThrowError(expect.objectContaining({ code: ErrorCode.TYPE_MISMATCH }));
+    for (const operation of Object.keys(OPERATION_ALLOWLIST) as Array<keyof typeof OPERATION_ALLOWLIST>) {
+      if (operation === 'image.svg_to_raster') continue;
+      expect(() => assertAllowedFile(operation, svg)).toThrowError(expect.objectContaining({ code: ErrorCode.TYPE_MISMATCH }));
+    }
+  });
   it('rejects a detected type that does not match the operation', () => {
     const jpeg = detectMagicBytes(Buffer.from([0xff, 0xd8, 0xff]));
 

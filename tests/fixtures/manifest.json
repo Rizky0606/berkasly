@@ -52,5 +52,11 @@
     "type": "heic",
     "purpose": "Fixture HEIC CC0 dengan irot/orientasi 6 untuk konversi HEVC dan verifikasi output upright",
     "expectation": "heif-convert menghasilkan output JPEG valid berukuran 1200 x 800"
+  },
+  {
+    "name": "svg-to-raster-security.svg",
+    "type": "svg",
+    "purpose": "SVG berisi geometri aman dan sentinel konten aktif/eksternal",
+    "expectation": "Rasterisasi menampilkan hanya bentuk geometri biru yang diizinkan"
   }
 ]

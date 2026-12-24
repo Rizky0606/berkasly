@@ -14,6 +14,7 @@ Angka limit/timeout adalah **titik awal**; ubah berdasarkan benchmark (`tools/be
 | `image.compress` | JPEG, PNG, WEBP | format sama/dipilih | Sharp | light | 60 dtk |
 | `image.strip_metadata` | JPEG, PNG, WEBP, HEIC, GIF | format sama | Sharp (HEIC/GIF pass-through) | light | 30 dtk |
 | `image.to_pdf` | JPEG, PNG, WEBP | PDF (1 halaman/gambar) | Sharp (normalisasi) + QPDF/ pdf-lib* | light | 60 dtk |
+| `image.svg_to_raster` | SVG (tepat 1 file, maksimal 2 MiB) | PNG atau WEBP | Parser XML ketat + rebuild elemen primitif + Sharp/libvips | light | 60 dtk |
 | `pdf.compress` | PDF | PDF | Ghostscript | heavy | 180 dtk |
 | `pdf.merge` | PDF ×2–10 | PDF | QPDF | light | 60 dtk |
 | `pdf.split` | PDF | ZIP berisi PDF ×N | QPDF | light | 60 dtk |
@@ -44,6 +45,7 @@ Angka limit/timeout adalah **titik awal**; ubah berdasarkan benchmark (`tools/be
 | Batas ukuran output PDF→Office | 100 MiB | `pdf.to_docx`, `pdf.to_xlsx` |
 | Watchdog PDF→Office | 600 dtk | `pdf.to_docx`, `pdf.to_xlsx` |
 | `MAX_IMAGE_MEGAPIXELS` | 100 | gambar (set `limitInputPixels` Sharp) |
+| Batas raster SVG | 10.000 px per sisi; total tetap dibatasi `MAX_IMAGE_MEGAPIXELS` | `image.svg_to_raster` |
 | `ZIP_MAX_ENTRIES` | 1000 | ekstraksi ZIP |
 | `ZIP_MAX_RATIO` | 100 | rasio total-uncompressed / compressed |
 | `ZIP_MAX_TOTAL_MB` | 1024 | total ukuran terekstrak |
@@ -83,6 +85,7 @@ Angka limit/timeout adalah **titik awal**; ubah berdasarkan benchmark (`tools/be
 - HEIC decode/konversi tetap scope M2-06; pada `image.strip_metadata`, HEIC hanya disalin byte-for-byte sebagai output baru dan diberi warning `METADATA_NOT_REMOVED`.
 - Concurrency libvips dikonfigurasi saat worker start dari `SHARP_CONCURRENCY` dan `SHARP_CACHE_MEMORY_MB`; default aman untuk worker 3 GB adalah `sharp.concurrency(2)` dan `sharp.cache({ memory: 100 })` (MB). Jangan menaikkan nilai tanpa benchmark karena setiap job image dapat memakai buffer decode sementara.
 - Batch image diproses berurutan. Input disalin ke workDir per file tanpa menggabungkan buffer penuh; adapter `image.to_pdf` membaca dan menormalisasi satu gambar per iterasi, lalu segera melanjutkan ke gambar berikutnya. Progress disimpan di `Job.metrics.fileProgress` sebagai JSON string berisi `{index,fileId,name,status}` dengan status `pending`, `processing`, `completed`, atau `failed`.
+- **SVG (`image.svg_to_raster`)**: satu file SVG maksimal 2 MiB, diterima hanya oleh operasi rasterisasi khusus dan ditulis ulang dari whitelist elemen geometri primitif serta atribut numerik/warna aman. Parser menolak XML rusak, DOCTYPE, dan entity kustom; script, handler event, CSS, referensi, `foreignObject`, image, filter, gradient, pattern, serta animasi tidak diteruskan ke Sharp. Lebar dan tinggi keluaran masing-masing dibatasi 10.000 piksel serta total piksel `MAX_IMAGE_MEGAPIXELS`; worker memeriksa ulang kedua dimensi. SVG sumber tidak dipreview atau disajikan mentah.
 - **HEIC**: biner prebuilt Sharp umumnya **tidak** menyertakan decoder HEVC. Gunakan `heif-convert` (paket `libheif-examples`) lewat `safeExec(command, args[])` tanpa shell. HEIC/HEIF hanya menghasilkan JPEG atau WEBP: `heif-convert <input> <temporary-jpeg>` dijalankan di workDir per job, lalu Sharp menerapkan `.rotate()` (orientasi EXIF), membatasi `MAX_IMAGE_MEGAPIXELS`, dan menulis output baru. WEBP dinormalisasi lewat Sharp karena `heif-convert` tidak menyediakan output WEBP pada kontrak ini; HEIC → PNG ditolak. Temporary JPEG dan output parsial dibersihkan pada semua jalur gagal. Verifikasi paket tersedia di ARM64 pada image worker.
 - **`image.to_pdf` (M2-07)**: menerima JPEG, PNG, dan WEBP; satu input menghasilkan satu halaman dan beberapa input menghasilkan satu PDF dengan urutan `job.inputs.position`. Sharp menerapkan orientasi EXIF lalu menormalisasi JPEG/WEBP menjadi JPEG dan PNG tetap PNG sebelum `pdf-lib@1.17.1` meng-embed gambar. `pageSize` adalah `A4`, `Letter`, atau `image`; margin integer 0–1000 point diterapkan di semua sisi, dan gambar diskalakan masuk ke A4/Letter tanpa distorsi. Adapter memeriksa jumlah halaman dan worker memverifikasi magic bytes, `qpdf --check`, `qpdf --show-npages`, serta membuat preview halaman pertama. Output dan preview disimpan sebagai file baru; input tidak pernah ditimpa. Batas awalnya `MAX_BATCH_FILES`, `MAX_PDF_PAGES`, dan `TIMEOUT_IMAGE_S`.
 

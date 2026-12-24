@@ -2,6 +2,7 @@ import { AppError, ErrorCode } from '../errors.js';
 import type { DetectedFile, FileType } from './magic.js';
 
 export type OperationId =
+  | 'noop.copy'
   | 'doc.to_pdf'
   | 'html.to_pdf'
   | 'image.convert'
@@ -9,6 +10,7 @@ export type OperationId =
   | 'image.compress'
   | 'image.strip_metadata'
   | 'image.to_pdf'
+  | 'image.svg_to_raster'
   | 'pdf.compress'
   | 'pdf.merge'
   | 'pdf.split'
@@ -52,6 +54,7 @@ const COMMON_IMAGE_TYPES: readonly FileType[] = ['jpeg', 'png', 'webp'];
 const PDF_TYPES: readonly FileType[] = ['pdf'];
 
 export const OPERATION_ALLOWLIST: Readonly<Record<OperationId, readonly FileType[]>> = {
+  'noop.copy': ALL_FILE_TYPES.filter((type) => type !== 'svg'),
   'doc.to_pdf': ['docx', 'xlsx', 'pptx', 'txt', 'odt', 'ods', 'odp', 'rtf'],
   'html.to_pdf': ['html'],
   'image.convert': CONVERT_IMAGE_TYPES,
@@ -59,6 +62,7 @@ export const OPERATION_ALLOWLIST: Readonly<Record<OperationId, readonly FileType
   'image.compress': COMMON_IMAGE_TYPES,
   'image.strip_metadata': STRIP_METADATA_TYPES,
   'image.to_pdf': COMMON_IMAGE_TYPES,
+  'image.svg_to_raster': ['svg'],
   'pdf.compress': PDF_TYPES,
   'pdf.merge': PDF_TYPES,
   'pdf.split': PDF_TYPES,

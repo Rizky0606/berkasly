@@ -27,7 +27,7 @@ describe('tool catalog', () => {
     expect(documentTools.find((tool) => tool.slug === 'ods-to-pdf')).toMatchObject({ accepts: ['application/vnd.oasis.opendocument.spreadsheet'], extensions: ['.ods'] });
     expect(documentTools.find((tool) => tool.slug === 'odp-to-pdf')).toMatchObject({ accepts: ['application/vnd.oasis.opendocument.presentation'], extensions: ['.odp'] });
     expect(documentTools.find((tool) => tool.slug === 'rtf-to-pdf')).toMatchObject({ accepts: ['application/rtf'], extensions: ['.rtf'] });
-    expect(tools.filter((tool) => !['html-to-pdf', 'compress-pdf', 'compress-target-size', 'compress-pdf-target-size', 'merge-pdf', 'split-pdf', 'extract-pdf-pages', 'rotate-pdf', 'watermark-pdf', 'reorder-pdf', 'pdf-to-images', 'protect-pdf', 'unlock-pdf', 'ocr-pdf', 'pdf-to-docx', 'pdf-to-xlsx', 'pdf-to-txt', 'create-zip', 'extract-zip'].includes(tool.slug))
+    expect(tools.filter((tool) => !['html-to-pdf', 'svg-to-raster', 'compress-pdf', 'compress-target-size', 'compress-pdf-target-size', 'merge-pdf', 'split-pdf', 'extract-pdf-pages', 'rotate-pdf', 'watermark-pdf', 'reorder-pdf', 'pdf-to-images', 'protect-pdf', 'unlock-pdf', 'ocr-pdf', 'pdf-to-docx', 'pdf-to-xlsx', 'pdf-to-txt', 'create-zip', 'extract-zip'].includes(tool.slug))
       .every((tool) => tool.maxFiles === 10 && tool.maxUploadMb === 100)).toBe(true);
     expect(tools.every((tool) => tool.options.type === 'object' && tool.options.additionalProperties === false)).toBe(true);
     expect(JSON.parse(JSON.stringify(tools))).toEqual(tools);

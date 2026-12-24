@@ -87,7 +87,7 @@ export const messages = {
     operations: {
       'noop.copy': 'Salin file', 'doc.to_pdf': 'Dokumen ke PDF', 'image.convert': 'Konversi gambar',
       'image.resize': 'Ubah ukuran gambar', 'image.compress': 'Kompres gambar', 'image.strip_metadata': 'Bersihkan metadata',
-      'image.to_pdf': 'Gambar ke PDF', 'html.to_pdf': 'HTML ke PDF', 'pdf.compress': 'Kompres PDF', 'compress.target_size': 'Kompres ke ukuran target',
+      'image.to_pdf': 'Gambar ke PDF', 'image.svg_to_raster': 'SVG ke PNG/WEBP', 'html.to_pdf': 'HTML ke PDF', 'pdf.compress': 'Kompres PDF', 'compress.target_size': 'Kompres ke ukuran target',
       'pdf.merge': 'Gabungkan PDF', 'pdf.split': 'Pecah PDF', 'pdf.extract_pages': 'Ekstrak halaman',
       'pdf.rotate': 'Putar PDF', 'pdf.watermark': 'Beri watermark pada PDF', 'pdf.reorder': 'Urutkan PDF', 'pdf.to_images': 'PDF ke gambar', 'pdf.to_txt': 'PDF ke teks', 'pdf.ocr': 'PDF searchable',
       'pdf.protect': 'Lindungi PDF', 'pdf.unlock': 'Buka proteksi PDF',

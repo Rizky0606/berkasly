@@ -26,7 +26,8 @@ export async function verifyImage(
   imagePath: string,
   expectedMime: string,
   signal?: AbortSignal,
-  maxImagePixels?: number
+  maxImagePixels?: number,
+  maxImageEdge?: number
 ): Promise<VerifiedImage> {
   if (signal?.aborted) {
     throw new AppError(ErrorCode.CANCELLED, 'Pekerjaan dibatalkan.');
@@ -57,7 +58,8 @@ export async function verifyImage(
       || !Number.isSafeInteger(metadata.width)
       || !Number.isSafeInteger(metadata.height)
       || metadata.width <= 0
-      || metadata.height <= 0) {
+      || metadata.height <= 0
+      || (maxImageEdge !== undefined && (metadata.width > maxImageEdge || metadata.height > maxImageEdge))) {
       throw invalidImage();
     }
     return { width: metadata.width, height: metadata.height };

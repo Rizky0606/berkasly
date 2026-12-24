@@ -29,6 +29,7 @@ import {
   createPdfToXlsxAdapter,
   createSharpTargetSizeAdapter,
   imageToPdfAdapter,
+  svgToRasterAdapter,
   archiveZipCreateAdapter,
   archiveZipExtractAdapter,
   type QueueJobData
@@ -109,6 +110,7 @@ export async function createWorkerRuntime(): Promise<WorkerRuntime> {
       createPdfToXlsxAdapter(),
       createSharpTargetSizeAdapter(),
       imageToPdfAdapter,
+      svgToRasterAdapter,
       archiveZipCreateAdapter,
       archiveZipExtractAdapter
     ]);

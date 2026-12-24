@@ -40,7 +40,7 @@ Aktor: penyerang anonim di internet, file berbahaya yang diunggah (juga oleh own
 ### 2.4 Penyajian file
 - Hanya lewat route terautentikasi; tidak ada URL publik/statis; ID acak (UUID v4).
 - Header: `X-Content-Type-Options: nosniff`, `Content-Disposition`, CSP `default-src 'none'; sandbox` untuk preview.
-- SVG tidak pernah disajikan mentah; HTML hasil konversi tidak disajikan inline.
+- File bertipe `image/svg+xml` tidak pernah disajikan mentah: route download maupun preview menolak streaming SVG, termasuk file asli yang diunggah; HTML hasil konversi tidak disajikan inline.
 - PDF.js di klien dijalankan dengan `isEvalSupported: false` dan tanpa mengeksekusi skrip PDF.
 
 ### 2.5 SSRF

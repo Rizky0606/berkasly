@@ -12,7 +12,9 @@ const getOwnedFileForStream = vi.fn(async () => ({
   sizeBytes: 6
 }));
 const getStream = vi.fn(async () => Readable.from([Buffer.from('abcdef')]));
-const errorResponse = vi.fn((error: unknown) => new Response(JSON.stringify({ error }), { status: 500 }));
+const errorResponse = vi.fn((error: unknown) => new Response(JSON.stringify({ error }), {
+  status: typeof error === 'object' && error !== null && 'code' in error && error.code === 'UNSUPPORTED_TYPE' ? 400 : 500
+}));
 
 vi.mock('../auth/request.js', () => ({ requireSession }));
 vi.mock('../http.js', () => ({ errorResponse }));
@@ -67,23 +69,26 @@ describe('streamOwnedFile', () => {
     expect(getStream).not.toHaveBeenCalledWith('outputs/result.pdf', { start: 99, end: 5 });
   });
 
-  it('rejects SVG preview before opening storage', async () => {
+  it.each(['attachment', 'inline'] as const)('rejects SVG %s before opening storage', async (disposition) => {
+    const svgBytes = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+    const streamCallsBefore = getStream.mock.calls.length;
     getOwnedFileForStream.mockResolvedValueOnce({
       id: '33333333-3333-4333-8333-333333333333',
       originalName: 'image.svg',
       storageKey: 'outputs/image.svg',
       mime: 'image/svg+xml',
-      sizeBytes: 10
+      sizeBytes: Buffer.byteLength(svgBytes)
     });
     const { streamOwnedFile } = await import('./stream-route.js');
     const response = await streamOwnedFile(
-      new NextRequest('https://berkasly.example.test/api/files/file/preview'),
+      new NextRequest(`https://berkasly.example.test/api/files/file/${disposition}`),
       '33333333-3333-4333-8333-333333333333',
-      'inline'
+      disposition
     );
 
-    expect(response.status).toBe(500);
-    expect(getStream).not.toHaveBeenCalledWith('outputs/image.svg');
+    expect(response.status).toBe(400);
+    await expect(response.text()).resolves.not.toContain(svgBytes);
+    expect(getStream).toHaveBeenCalledTimes(streamCallsBefore);
   });
 
   it('maps unauthorized, foreign, expired, and deleted files through the error response', async () => {

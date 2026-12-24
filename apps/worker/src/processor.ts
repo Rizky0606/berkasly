@@ -7,6 +7,7 @@ import {
   AppError,
   ErrorCode,
   MAX_MAGIC_SCAN_BYTES,
+  MAX_SVG_RASTER_EDGE,
   createStorageKey,
   detectMagicBytes,
   detectMagicBytesFromParts,
@@ -543,7 +544,8 @@ export async function processJob(
                 : Math.min(dependencies.config.MAX_PDF_PAGES, 50))
               : dependencies.config.MAX_PDF_PAGES,
             ...(job.operation === 'pdf.protect' && passwordFile !== undefined ? { passwordFile } : {}),
-            maxImagePixels: dependencies.config.MAX_IMAGE_MEGAPIXELS * 1_000_000
+            maxImagePixels: dependencies.config.MAX_IMAGE_MEGAPIXELS * 1_000_000,
+            ...(job.operation === 'image.svg_to_raster' ? { maxImageEdge: MAX_SVG_RASTER_EDGE } : {})
           });
           verified.push(checked);
           if (checked.officeTableCount !== undefined) metrics.docxTableCount = checked.officeTableCount;
@@ -633,20 +635,22 @@ export async function processJob(
         }
         for (const verifiedOutput of verified) {
           if (verifiedOutput.output.role !== 'OUTPUT' || !verifiedOutput.mime.startsWith('image/')) continue;
-          const sourceThumbnail = await createImageThumbnail(
-            item.loaded.mime === 'image/heif' ? verifiedOutput.output.path : item.loaded.path,
-            item.workDir,
-            item.file.originalName,
-            `${job.id}-${item.file.id}-source`,
-            abort.controller.signal,
-            dependencies.config.MAX_IMAGE_MEGAPIXELS * 1_000_000
-          );
-          const sourcePreview = await verifyOutput(sourceThumbnail, item.workDir, {
-            signal: abort.controller.signal,
-            maxImagePixels: dependencies.config.MAX_IMAGE_MEGAPIXELS * 1_000_000
-          });
-          sourcePreview.sourceFileId = item.file.id;
-          previews.push(sourcePreview);
+          if (item.loaded.mime !== 'image/svg+xml') {
+            const sourceThumbnail = await createImageThumbnail(
+              item.loaded.mime === 'image/heif' ? verifiedOutput.output.path : item.loaded.path,
+              item.workDir,
+              item.file.originalName,
+              `${job.id}-${item.file.id}-source`,
+              abort.controller.signal,
+              dependencies.config.MAX_IMAGE_MEGAPIXELS * 1_000_000
+            );
+            const sourcePreview = await verifyOutput(sourceThumbnail, item.workDir, {
+              signal: abort.controller.signal,
+              maxImagePixels: dependencies.config.MAX_IMAGE_MEGAPIXELS * 1_000_000
+            });
+            sourcePreview.sourceFileId = item.file.id;
+            previews.push(sourcePreview);
+          }
 
           const outputThumbnail = await createImageThumbnail(
             verifiedOutput.output.path,

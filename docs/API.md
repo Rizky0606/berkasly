@@ -89,6 +89,8 @@ Tidak melayani SVG atau HTML.
 
 Operasi `html.to_pdf` menerima tepat satu file HTML yang sudah diunggah (`text/html`), tanpa URL dan tanpa opsi (`options: {}`). Worker mengirimnya ke Gotenberg Chromium; JavaScript dan request HTTP(S) diblokir oleh konfigurasi renderer. HTML tidak disajikan inline; PDF hasil mengikuti verifikasi dan preview worker yang sama dengan operasi PDF lainnya.
 
+Operasi `image.svg_to_raster` menerima tepat satu SVG maksimal 2 MiB (`image/svg+xml`) dan opsi `{ format: 'png'|'webp' }` (default `png`). XML harus terbentuk baik; DOCTYPE/entity kustom ditolak. Worker membangun ulang hanya elemen geometri primitif dan atribut aman sebelum rasterisasi; script, event handler, CSS, URL/referensi, gambar, `foreignObject`, filter/gradient/pattern, dan animasi diabaikan. Setiap sisi hasil maksimal 10.000 px dan total piksel mengikuti `MAX_IMAGE_MEGAPIXELS`. File SVG mentah ditolak oleh route download maupun preview; unduhan dan preview hanya tersedia untuk hasil raster setelah verifikasi worker.
+
 ```ts
 type JobDto = {
   id: string; operation: string; status: 'QUEUED'|'RUNNING'|'COMPLETED'|'FAILED'|'CANCELLED';
@@ -130,6 +132,7 @@ Memeriksa PostgreSQL, Redis/BullMQ, dan ruang disk pada `DATA_DIR`. Respons `503
 |---|---|
 | `doc.to_pdf` | `{}` (opsional: `pageSize`, `orientation` untuk TXT) |
 | `image.convert` | `{ format: 'jpeg'|'png'|'webp', quality?: 1-100 }` |
+| `image.svg_to_raster` | `{ format?: 'png'|'webp' }`; tepat satu SVG, sanitasi/rebuild ketat, batas 10.000 px tiap sisi dan batas total piksel konfigurasi |
 | `image.resize` | `{ mode: 'dimensions'|'percent', width?, height?, percent?, keepAspect: boolean, fit?: 'inside'|'cover' }` |
 | `image.compress` | `{ format?: 'same'|'jpeg'|'webp'|'png', quality: 1-100, stripMetadata: boolean }` |
 | `pdf.compress` | `{ preset: 'extreme'|'recommended'|'high'|'custom', dpi?: 50-300 }` |

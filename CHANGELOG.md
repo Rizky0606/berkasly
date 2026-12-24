@@ -4,6 +4,9 @@ Format mengikuti [Keep a Changelog](https://keepachangelog.com/id/1.1.0/); versi
 
 ## [Unreleased]
 
+### Ditambahkan
+- Operasi khusus `image.svg_to_raster` mengonversi SVG terbatas menjadi PNG/WEBP setelah XML strict parsing dan rebuild whitelist; konten aktif/referensi eksternal diabaikan, sementara batas ukuran/dimensi divalidasi adapter dan worker.
+
 ### Diperbaiki
 - Worker menyimpan `durationMs` bersama metrik job `COMPLETED` dan memakai nilai yang sama pada log `Job completed`, sehingga durasi job dapat diverifikasi dari database setelah log ter-rotate.
 - Retensi output worker memakai pengaturan per-owner (termasuk preview), dengan fallback ke `OUTPUT_TTL_HOURS` saat nilainya `null`; daftar sesi hanya memuat sesi aktif dan menandai sesi saat ini dari ID autentikasi.

@@ -79,6 +79,12 @@ export function assertPreviewMime(mime: string): void {
   }
 }
 
+export function assertNotSvgMime(mime: string): void {
+  if (mime.toLowerCase() === 'image/svg+xml') {
+    throw new AppError(ErrorCode.UNSUPPORTED_TYPE, 'File SVG tidak dapat diunduh atau ditampilkan langsung.');
+  }
+}
+
 export function streamHeaders(
   mime: string,
   disposition: 'attachment' | 'inline',

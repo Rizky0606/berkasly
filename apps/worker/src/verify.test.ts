@@ -299,6 +299,13 @@ describe('PDF verifier and thumbnail', () => {
     expect(verified).toMatchObject({ mime: 'image/png', width: 4, height: 3 });
   });
 
+  it('rejects PNG output above the operation-specific edge cap even when pixel capacity allows it', async () => {
+    const item = await imageFixture();
+    await sharp({ create: { width: 11, height: 1, channels: 4, background: '#000' } }).png().toFile(item.path);
+    await expect(verifyOutput(image(item.path, 'image/png'), item.workDir, { maxImagePixels: 100_000, maxImageEdge: 10 }))
+      .rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+  });
+
   it('accepts AVIF output only when AVIF brand and image decode are both valid', async () => {
     const item = await imageFixture();
     const bytes = await sharp(item.path).avif().toBuffer();

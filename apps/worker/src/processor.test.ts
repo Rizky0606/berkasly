@@ -11,6 +11,7 @@ import {
   ErrorCode,
   LocalStorageDriver,
   MAX_MAGIC_SCAN_BYTES,
+  svgToRasterAdapter,
   createGotenbergDocToPdfAdapter,
   createGhostscriptPdfTargetSizeAdapter,
   createQpdfPdfMergeAdapter,
@@ -387,6 +388,31 @@ async function validPdfBytes(): Promise<Buffer> {
       expect(fixture.state.job).not.toHaveProperty('secret');
       expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(1);
       expect(fixture.state.outputs.filter((output) => output.role === FileRole.PREVIEW)).toHaveLength(1);
+      expect(await isPresent(fixture.workDir)).toBe(false);
+    } finally {
+      await fixture.cleanup();
+    }
+  });
+
+  it('processes image.svg_to_raster, persists raster output/preview, skips raw SVG preview, and cleans workDir', async () => {
+    const fixture = await makeFixture(svgToRasterAdapter, {
+      operation: 'image.svg_to_raster',
+      fixtureName: 'svg-to-raster-security.svg',
+      originalName: 'secure.svg',
+      mime: 'image/svg+xml'
+    });
+    fixture.state.job.options = { format: 'png' };
+    try {
+      await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'image.svg_to_raster' }, fixture.dependencies);
+      expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
+      const outputs = fixture.state.outputs.filter((record) => record.role === FileRole.OUTPUT);
+      expect(outputs).toHaveLength(1);
+      expect(outputs[0]).toMatchObject({ mime: 'image/png', width: 8, height: 8 });
+      const previews = fixture.state.outputs.filter((record) => record.role === FileRole.PREVIEW);
+      expect(previews).toHaveLength(1);
+      expect(previews[0]).toMatchObject({ mime: 'image/webp', width: 8, height: 8 });
+      expect(await fixture.storage.exists(String(outputs[0]?.storageKey))).toBe(true);
+      expect(await fixture.storage.exists(String(previews[0]?.storageKey))).toBe(true);
       expect(await isPresent(fixture.workDir)).toBe(false);
     } finally {
       await fixture.cleanup();

@@ -195,6 +195,25 @@ const HEIC_TO_WEBP_TOOL: ToolDefinition = {
   }
 };
 
+const SVG_TO_RASTER_TOOL: ToolDefinition = {
+  slug: 'svg-to-raster',
+  category: 'images',
+  title: 'SVG ke PNG/WEBP',
+  description: 'Rasterisasi SVG menjadi PNG atau WEBP dengan menghapus konten aktif dan referensi eksternal.',
+  operation: 'image.svg_to_raster',
+  accepts: ['image/svg+xml'],
+  extensions: ['.svg'],
+  maxFiles: 1,
+  maxUploadMb: 2,
+  options: {
+    type: 'object',
+    properties: {
+      format: { type: 'string', title: 'Format keluaran', enum: ['png', 'webp'], default: 'png' }
+    },
+    additionalProperties: false
+  }
+};
+
 const IMAGE_TO_PDF_TOOL: ToolDefinition = {
   slug: 'image-to-pdf',
   category: 'images',
@@ -716,6 +735,7 @@ export const TOOL_CATALOG: readonly ToolDefinition[] = [
   HEIC_TO_JPG_TOOL,
   HEIC_TO_WEBP_TOOL,
   IMAGE_TO_PDF_TOOL,
+  SVG_TO_RASTER_TOOL,
   IMAGE_RESIZE_TOOL,
   IMAGE_COMPRESS_TOOL,
   IMAGE_STRIP_METADATA_TOOL,

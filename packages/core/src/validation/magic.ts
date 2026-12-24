@@ -10,6 +10,7 @@ export const FileType = {
   GIF: 'gif',
   HEIF: 'heif',
   AVIF: 'avif',
+  SVG: 'svg',
   ODT: 'odt',
   ODS: 'ods',
   ODP: 'odp',
@@ -38,6 +39,7 @@ const FILE_METADATA: Record<FileType, Omit<DetectedFile, 'type'>> = {
   gif: { mime: 'image/gif', extension: 'gif' },
   heif: { mime: 'image/heif', extension: 'heic' },
   avif: { mime: 'image/avif', extension: 'avif' },
+  svg: { mime: 'image/svg+xml', extension: 'svg' },
   odt: { mime: 'application/vnd.oasis.opendocument.text', extension: 'odt' },
   ods: { mime: 'application/vnd.oasis.opendocument.spreadsheet', extension: 'ods' },
   odp: { mime: 'application/vnd.oasis.opendocument.presentation', extension: 'odp' },
@@ -306,6 +308,25 @@ function isHtmlDocument(bytes: Uint8Array): boolean {
   return /^(?:<!doctype\s+html(?:\s|>)|<html(?:\s|>))/u.test(ascii(bytes, offset, 32).toLowerCase());
 }
 
+
+function isSvgDocument(bytes: Uint8Array): boolean {
+  const scanLength = Math.min(bytes.length, MAX_MAGIC_SCAN_BYTES);
+  const offset = startsWithBytes(bytes, [0xef, 0xbb, 0xbf]) ? 3 : 0;
+  let text = ascii(bytes, offset, scanLength - offset).trimStart();
+  if (text.startsWith('<?xml')) {
+    const declarationEnd = text.indexOf('?>');
+    if (declarationEnd < 0) return false;
+    text = text.slice(declarationEnd + 2).trimStart();
+  }
+  while (text.startsWith('<!--')) {
+    const commentEnd = text.indexOf('-->');
+    if (commentEnd < 0) return false;
+    text = text.slice(commentEnd + 3).trimStart();
+  }
+  if (/^<!doctype\s+(?:[a-z_][\w.-]*:)?svg(?:[\s>\[]|$)/iu.test(text)) return true;
+  return text.startsWith('<svg') && (text[4] === '>' || /[\s>]/u.test(text[4] ?? ''));
+}
+
 function detectKnownPrefix(bytes: Uint8Array): DetectedFile | null {
   if (startsWithBytes(bytes, [0x25, 0x50, 0x44, 0x46, 0x2d])) {
     return detected(FileType.PDF);
@@ -350,7 +371,7 @@ export function detectMagicPrefix(input: Uint8Array): DetectedFile {
     return known;
   }
   if (isUtf8Text(bytes)) {
-    return detected(isHtmlDocument(bytes) ? FileType.HTML : FileType.TXT);
+    return detected(isHtmlDocument(bytes) ? FileType.HTML : isSvgDocument(bytes) ? FileType.SVG : FileType.TXT);
   }
   throw unsupportedType();
 }
@@ -386,7 +407,7 @@ export function detectMagicBytes(input: Uint8Array): DetectedFile {
     return detected(openDocumentType ?? FileType.ZIP);
   }
   if (isUtf8Text(bytes)) {
-    return detected(isHtmlDocument(bytes) ? FileType.HTML : FileType.TXT);
+    return detected(isHtmlDocument(bytes) ? FileType.HTML : isSvgDocument(bytes) ? FileType.SVG : FileType.TXT);
   }
   throw unsupportedType();
 }

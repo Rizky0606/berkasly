@@ -3,7 +3,7 @@ import { Readable } from 'node:stream';
 import type { NextRequest } from 'next/server';
 
 import { createStorageDriver, getOwnedFileForStream } from './service.js';
-import { assertPreviewMime, parseRangeHeader, streamHeaders } from './file-stream.js';
+import { assertNotSvgMime, assertPreviewMime, parseRangeHeader, streamHeaders } from './file-stream.js';
 import { requireSession } from '../auth/request.js';
 import { errorResponse } from '../http.js';
 import { getServerRuntime } from '../server.js';
@@ -18,6 +18,7 @@ export async function streamOwnedFile(
     const session = await requireSession(request);
     const { config, database } = getServerRuntime();
     const file = await getOwnedFileForStream(database, session.user.id, fileId);
+    assertNotSvgMime(file.mime);
     if (disposition === 'inline') assertPreviewMime(file.mime);
 
     const parsedRange = parseRangeHeader(request.headers.get('range'), file.sizeBytes);

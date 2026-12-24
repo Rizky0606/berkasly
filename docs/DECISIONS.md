@@ -315,6 +315,14 @@ Tambahkan ADR baru di bagian bawah; jangan menghapus yang lama (tandai *Digantik
 **Konsekuensi:** Tidak ada dependency atau konfigurasi timeout baru. Heuristik sampel dapat menyarankan OCR untuk PDF pendek yang memang memiliki sedikit teks; warning bukan klasifikasi scan atau skor akurasi. Docker/ARM64/runtime deployment tidak dinyatakan terverifikasi tanpa smoke test image sasaran.
 **Bukti:** Unit adapter mencakup argv layout, nama output aman, saran OCR untuk keluaran kosong, batas halaman/ukuran, dan cleanup; unit processor mencakup persistensi warning/output serta cleanup workDir. Runtime Docker/ARM64 belum diuji di lingkungan implementasi.
 
+## ADR-0063 — Rasterisasi SVG hanya melalui sanitizer khusus
+**Status:** Diterima · 2026-12-23
+**Konteks:** SVG adalah XML aktif yang dapat membawa script, handler event, CSS, referensi eksternal, dan konten tertanam. Operasi gambar dan preview umum tidak boleh menerima atau menyajikan SVG sumber. Rasterisasi harus memiliki batas input/dimensi yang mencegah parser dan renderer mengonsumsi sumber daya tak terbatas.
+**Alternatif:** Mengirim SVG sumber langsung ke Sharp/libvips ditolak karena parser SVG dapat memproses fitur aktif/referensi yang tidak dibutuhkan. Menambahkan SVG ke allowlist semua operasi gambar atau `archive.zip_create` ditolak agar hanya kontrak khusus dapat mengolahnya. Sanitasi berbasis regex ditolak karena tidak memvalidasi struktur XML.
+**Keputusan:** Tambahkan operasi khusus `image.svg_to_raster` dengan satu input SVG maksimal 2 MiB dan output PNG/WEBP. Parse XML secara ketat; tolak diagnostics, DOCTYPE, dan entity kustom; rekonstruksi hanya elemen geometri primitif dan atribut aman, abaikan semua konten/atribut lain. Kirim hanya SVG hasil rekonstruksi ke Sharp. Batasi setiap sisi hasil hingga 10.000 px dan total piksel sesuai `MAX_IMAGE_MEGAPIXELS`; worker memeriksa metadata hasil secara independen sebelum persistence. Jangan buat preview dari SVG sumber dan jangan sajikan SVG mentah.
+**Konsekuensi:** Ada satu dependency runtime XML (`@xmldom/xmldom`); subset tidak mendukung seluruh spesifikasi SVG, termasuk CSS, referensi, filter, gradient, pattern, image, `foreignObject`, dan animasi. Pengguna perlu meratakan fitur yang tidak didukung terlebih dahulu. Validasi lokal otomatis tidak membuktikan kompatibilitas/runtime ARM64; bukti build, smoke, dan benchmark ARM64 tetap outstanding dan kriteria M5-09 tersebut belum ditandai selesai.
+**Bukti:** Unit tests mencakup allowlist, malicious sentinel rendering, parser/security failures, batas byte/dimensi, verifikasi output, serta persistence/cleanup worker. ARM64 preflight tidak tersedia pada lingkungan implementasi (tidak ada Docker/Podman/buildx/QEMU/daemon; WSL query timed out); tidak ada runtime atau benchmark ARM64 yang diklaim.
+
 ## Template ADR
 ```markdown
 ## ADR-00NN — Judul singkat

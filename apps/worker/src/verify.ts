@@ -63,6 +63,7 @@ export interface VerifyOutputOptions {
   signal?: AbortSignal;
   maxPdfPages?: number;
   maxImagePixels?: number;
+  maxImageEdge?: number;
   passwordFile?: string;
 }
 
@@ -130,7 +131,8 @@ export async function verifyOutput(
       if (output.mime === 'image/gif' || output.mime === 'image/heif') {
         return { output, sizeBytes: fileStat.size, mime: output.mime };
       }
-      const verifiedImage = await verifyImage(filePath, output.mime, options.signal, options.maxImagePixels);
+      const verifiedImage = await verifyImage(filePath, output.mime, options.signal, options.maxImagePixels,
+        output.mime === 'image/png' || output.mime === 'image/webp' ? options.maxImageEdge : undefined);
       return {
         output,
         sizeBytes: fileStat.size,
