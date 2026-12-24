@@ -203,7 +203,7 @@ export default function SettingsPage() {
 
   return (
     <AppShell>
-      <section className="hero-section" aria-labelledby="settings-title">
+      <section className="settings-header" aria-labelledby="settings-title">
         <p className="eyebrow">{settingsMessages.eyebrow}</p>
         <h1 id="settings-title">{settingsMessages.title}</h1>
         <p className="hero-description">{settingsMessages.description}</p>

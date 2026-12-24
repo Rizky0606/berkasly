@@ -5,12 +5,13 @@ import type * as PdfJsTypes from 'pdfjs-dist';
 import type { PDFDocumentLoadingTask, PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 
 import { messages } from '../../messages/id';
+import { ChevronLeftIcon, ChevronRightIcon, EyeIcon, MinusIcon, PlusIcon } from '../ui/Icons';
 import { clampZoom, MAX_ZOOM, MIN_ZOOM, PDF_DOCUMENT_SECURITY_OPTIONS, PDF_RENDER_ANNOTATION_MODE_DISABLED, thumbnailPageRange, visiblePageRange } from './pdf-viewer-state';
 
 const viewerMessages = messages.job.pdfViewer;
 const ZOOM_STEP = 0.25;
 const DEFAULT_ZOOM = 1;
-const THUMBNAIL_SCALE = 0.18;
+const THUMBNAIL_SCALE = 0.14;
 const MAX_CANVAS_PIXELS = 16_000_000;
 
 export interface PdfViewerProps {
@@ -23,11 +24,11 @@ type PdfJsModule = typeof PdfJsTypes;
 export type PdfLoadingTask = PDFDocumentLoadingTask;
 type PdfRenderParameters = Parameters<PDFPageProxy['render']>[0];
 
- export type RenderedPage = {
+export type RenderedPage = {
   page: PDFPageProxy;
   width: number;
   height: number;
- };
+};
 
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && (error.name === 'AbortException' || error.name === 'RenderingCancelledException' || error.name === 'AbortError');
@@ -84,7 +85,7 @@ function PdfDocumentViewer({ fileUrl, fileName, pageCount }: Readonly<{ fileUrl:
   const [currentPage, setCurrentPage] = useState(1);
   const [zoom, setZoom] = useState(DEFAULT_ZOOM);
   const [renderedPages, setRenderedPages] = useState<ReadonlyMap<number, RenderedPage>>(new Map());
-  const [pageSize, setPageSize] = useState({ width: 600, height: 850 });
+  const [pageSize, setPageSize] = useState({ width: 520, height: 730 });
   const loadingTaskRef = useRef<PdfLoadingTask | null>(null);
   const documentRef = useRef<PDFDocumentProxy | null>(null);
   const renderedPagesRef = useRef<ReadonlyMap<number, RenderedPage>>(new Map());
@@ -196,29 +197,91 @@ function PdfDocumentViewer({ fileUrl, fileName, pageCount }: Readonly<{ fileUrl:
   return (
     <section className="pdf-viewer" aria-labelledby={headingId}>
       <div className="pdf-viewer-heading">
-        <div><p className="eyebrow">{viewerMessages.title}</p><h2 id={headingId}>{fileName}</h2><p className="tool-muted">{viewerMessages.documentInfo(totalPages)}</p></div>
-        <div className="pdf-viewer-controls" role="toolbar" aria-label={viewerMessages.title}>
-          <button type="button" className="button-secondary" onClick={() => changeZoom(-ZOOM_STEP)} aria-label={viewerMessages.zoomOut}  disabled={zoom <= MIN_ZOOM}>−</button>
-          <span aria-live="polite">{viewerMessages.zoomValue(Math.round(zoom * 100))}</span>
-          <button type="button" className="button-secondary" onClick={() => changeZoom(ZOOM_STEP)} aria-label={viewerMessages.zoomIn}  disabled={zoom >= MAX_ZOOM}>+</button>
-          <button type="button" className="button-secondary" onClick={() => setZoom(DEFAULT_ZOOM)}>{viewerMessages.zoomReset}</button>
+        <div className="pdf-viewer-title-row">
+          <EyeIcon size={17} />
+          <h2 id={headingId} title={fileName}>{fileName}</h2>
         </div>
+        <span className="spec-pill">{viewerMessages.documentInfo(totalPages)}</span>
       </div>
-      <div className="pdf-viewer-layout">
-        <nav className="pdf-thumbnail-strip" aria-label={viewerMessages.page}>
-          {thumbnailPages.map((pageNumber) => {
-            const thumbnail = renderedPages.get(pageNumber);
-            return <button key={pageNumber} type="button" className={pageNumber === currentPage ? 'pdf-thumbnail pdf-thumbnail-current' : 'pdf-thumbnail'} onClick={() => changePage(pageNumber)} aria-label={viewerMessages.thumbnail(pageNumber)} aria-current={pageNumber === currentPage ? 'page' : undefined}><span>{pageNumber}</span>{thumbnail === undefined ? <PagePlaceholder pageNumber={pageNumber} width={96} height={136} /> : <CanvasPage rendered={thumbnail} zoom={THUMBNAIL_SCALE} pageNumber={pageNumber} />}</button>;
-          })}
-        </nav>
-        <div className="pdf-page-region">
-          <div className="pdf-page-toolbar">
-            <button type="button" className="button-secondary" onClick={() => changePage(currentPage - 1)} disabled={currentPage <= 1}>{viewerMessages.previous}</button>
-            <span aria-live="polite">{viewerMessages.pageOf(currentPage, totalPages)}</span>
-            <button type="button" className="button-secondary" onClick={() => changePage(currentPage + 1)} disabled={currentPage >= totalPages}>{viewerMessages.next}</button>
-          </div>
-          <div className="pdf-page-stage" role="region" aria-label={viewerMessages.pageOf(currentPage, totalPages)}>
-            {displayedPage === undefined ? <PagePlaceholder pageNumber={currentPage} width={pageSize.width * zoom} height={pageSize.height * zoom} /> : <CanvasPage rendered={displayedPage} zoom={zoom} pageNumber={currentPage} />}
+
+      <div className="pdf-viewer-stage-wrap">
+        <div className="pdf-page-stage" role="region" aria-label={viewerMessages.pageOf(currentPage, totalPages)}>
+          {displayedPage === undefined ? <PagePlaceholder pageNumber={currentPage} width={pageSize.width * zoom} height={pageSize.height * zoom} /> : <CanvasPage rendered={displayedPage} zoom={zoom} pageNumber={currentPage} />}
+        </div>
+
+        <div className="pdf-dock-wrap">
+          {totalPages > 1 && (
+            <nav className="pdf-thumbnail-strip" aria-label={viewerMessages.page}>
+              {thumbnailPages.map((pageNumber) => {
+                const thumbnail = renderedPages.get(pageNumber);
+                return (
+                  <button
+                    key={pageNumber}
+                    type="button"
+                    className={pageNumber === currentPage ? 'pdf-thumbnail pdf-thumbnail-current' : 'pdf-thumbnail'}
+                    onClick={() => changePage(pageNumber)}
+                    aria-label={viewerMessages.thumbnail(pageNumber)}
+                    aria-current={pageNumber === currentPage ? 'page' : undefined}
+                  >
+                    <span>{pageNumber}</span>
+                    {thumbnail !== undefined && <CanvasPage rendered={thumbnail} zoom={THUMBNAIL_SCALE} pageNumber={pageNumber} />}
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+
+          <div className="pdf-floating-dock" role="toolbar" aria-label={viewerMessages.title}>
+            <div className="pdf-dock-nav">
+              <button
+                type="button"
+                className="pdf-dock-btn"
+                onClick={() => changePage(currentPage - 1)}
+                disabled={currentPage <= 1}
+                aria-label={viewerMessages.previous}
+              >
+                <ChevronLeftIcon size={16} />
+                <span>{viewerMessages.previous}</span>
+              </button>
+              <span aria-live="polite" style={{ fontWeight: 600 }}>{viewerMessages.pageOf(currentPage, totalPages)}</span>
+              <button
+                type="button"
+                className="pdf-dock-btn"
+                onClick={() => changePage(currentPage + 1)}
+                disabled={currentPage >= totalPages}
+                aria-label={viewerMessages.next}
+              >
+                <span>{viewerMessages.next}</span>
+                <ChevronRightIcon size={16} />
+              </button>
+            </div>
+
+            <div className="pdf-dock-zoom">
+              <button
+                type="button"
+                className="pdf-dock-btn"
+                onClick={() => changeZoom(-ZOOM_STEP)}
+                aria-label={viewerMessages.zoomOut}
+                disabled={zoom <= MIN_ZOOM}
+              >
+                <MinusIcon size={15} />
+              </button>
+              <span aria-live="polite" style={{ minWidth: '2.7rem', textAlign: 'center', fontWeight: 600 }}>
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                className="pdf-dock-btn"
+                onClick={() => changeZoom(ZOOM_STEP)}
+                aria-label={viewerMessages.zoomIn}
+                disabled={zoom >= MAX_ZOOM}
+              >
+                <PlusIcon size={15} />
+              </button>
+              <button type="button" className="pdf-dock-reset" onClick={() => setZoom(DEFAULT_ZOOM)}>
+                {viewerMessages.zoomReset}
+              </button>
+            </div>
           </div>
         </div>
       </div>

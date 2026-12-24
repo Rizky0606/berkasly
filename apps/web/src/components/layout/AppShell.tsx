@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 
 import { messages } from '../../messages/id';
+import { BrandFolderIcon, CloseIcon, MenuIcon, MoonIcon, SunIcon } from '../ui/Icons';
 
 export type ThemePreference = 'light' | 'dark';
 
@@ -40,13 +41,12 @@ function ThemeButton({ compact = false }: Readonly<{ compact?: boolean }>) {
   return (
     <button
       type="button"
-      className={compact ? 'theme-button theme-button-compact' : 'theme-button'}
+      className={compact ? 'theme-button theme-button-compact' : 'theme-button theme-button-compact'}
       onClick={toggleTheme}
       aria-label={label}
       title={label}
     >
-      <span aria-hidden="true">{theme === 'light' ? '☾' : '☀'}</span>
-      {!compact && <span>{theme === 'light' ? shellMessages.theme.light : shellMessages.theme.dark}</span>}
+      {theme === 'light' ? <MoonIcon size={18} /> : <SunIcon size={18} />}
     </button>
   );
 }
@@ -54,7 +54,9 @@ function ThemeButton({ compact = false }: Readonly<{ compact?: boolean }>) {
 function Brand(): ReactNode {
   return (
     <Link className="brand" href="/" aria-label={shellMessages.brandHome}>
-      <span className="brand-mark" aria-hidden="true">B</span>
+      <span className="brand-mark" aria-hidden="true">
+        <BrandFolderIcon size={18} />
+      </span>
       <span className="brand-name">Berkasly</span>
     </Link>
   );
@@ -82,53 +84,62 @@ export default function AppShell({ children }: Readonly<{ children: ReactNode }>
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
   const onNavigate = () => setMenuOpen(false);
+  const isHome = pathname === '/';
+  const isHistory = pathname.startsWith('/history') || pathname.startsWith('/jobs');
+  const isCatalog = pathname.startsWith('/tools');
+  const isSettings = pathname.startsWith('/settings');
 
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">{shellMessages.skipToContent}</a>
-      <header className="mobile-header">
-        <Brand />
-        <div className="mobile-actions">
-          <ThemeButton compact />
-          <button
-            type="button"
-            className="menu-button"
-            aria-expanded={menuOpen}
-            aria-controls="primary-navigation"
-            aria-label={menuOpen ? shellMessages.closeMenu : shellMessages.openMenu}
-            onClick={() => setMenuOpen((open) => !open)}
-          >
-            <span aria-hidden="true">{menuOpen ? '×' : '☰'}</span>
-          </button>
-        </div>
-      </header>
 
-      <aside className={menuOpen ? 'shell-sidebar shell-sidebar-open' : 'shell-sidebar'}>
-        <Brand />
-        <nav id="primary-navigation" className="primary-navigation" aria-label={shellMessages.navigation}>
-          <p className="nav-heading">{shellMessages.workspace}</p>
-          <NavLink href="/" current={pathname === '/'} onNavigate={onNavigate}>{shellMessages.nav.home}</NavLink>
-          <NavLink href="/history" current={pathname.startsWith('/history')} onNavigate={onNavigate}>{shellMessages.nav.history}</NavLink>
-          <NavLink href="/settings" current={pathname.startsWith('/settings')} onNavigate={onNavigate}>{shellMessages.nav.settings}</NavLink>
-          <p className="nav-heading nav-heading-spaced">{shellMessages.categoriesTitle}</p>
-          <NavLink href="/#kategori-dokumen" current={false} onNavigate={onNavigate}>{shellMessages.categories.documents}</NavLink>
-          <NavLink href="/#kategori-gambar" current={false} onNavigate={onNavigate}>{shellMessages.categories.images}</NavLink>
-          <NavLink href="/#kategori-pdf" current={false} onNavigate={onNavigate}>{shellMessages.categories.pdf}</NavLink>
-          <NavLink href="/#kategori-kompres" current={false} onNavigate={onNavigate}>{shellMessages.categories.compression}</NavLink>
-        </nav>
-        <div className="sidebar-footer">
-          <p>{shellMessages.ownerLabel}</p>
-          <p className="muted-text">{shellMessages.privateWorkspace}</p>
-        </div>
-      </aside>
-
-      <div className="shell-content">
-        <header className="desktop-header">
-          <p className="desktop-header-note">{shellMessages.headerNote}</p>
-          <ThemeButton />
+      <div className="shell-topbar-wrap">
+        <header className="desktop-header shell-topbar">
+          <div className="shell-topbar-left">
+            <Brand />
+            <nav className="desktop-nav" aria-label={shellMessages.navigation}>
+              <NavLink href="/" current={isHome} onNavigate={onNavigate}>{shellMessages.nav.home}</NavLink>
+              <NavLink href="/history" current={isHistory} onNavigate={onNavigate}>{shellMessages.nav.history}</NavLink>
+              <NavLink href="/#katalog-alat" current={isCatalog} onNavigate={onNavigate}>{shellMessages.nav.catalog}</NavLink>
+              <NavLink href="/settings" current={isSettings} onNavigate={onNavigate}>{shellMessages.nav.settings}</NavLink>
+            </nav>
+          </div>
+          <div className="shell-topbar-right">
+            <p className="desktop-header-note">{shellMessages.headerNote}</p>
+            <ThemeButton />
+          </div>
         </header>
-        <main id="main-content" className="shell-main" tabIndex={-1}>{children}</main>
+
+        <header className="mobile-header shell-topbar-mobile">
+          <Brand />
+          <div className="mobile-actions">
+            <ThemeButton compact />
+            <button
+              type="button"
+              className="menu-button"
+              aria-expanded={menuOpen}
+              aria-controls="primary-navigation"
+              aria-label={menuOpen ? shellMessages.closeMenu : shellMessages.openMenu}
+              onClick={() => setMenuOpen((open) => !open)}
+            >
+              {menuOpen ? <CloseIcon size={18} /> : <MenuIcon size={18} />}
+            </button>
+          </div>
+        </header>
+
+        <nav
+          id="primary-navigation"
+          className={menuOpen ? 'mobile-nav-drawer mobile-nav-drawer-open' : 'mobile-nav-drawer'}
+          aria-label={shellMessages.navigation}
+        >
+          <NavLink href="/" current={isHome} onNavigate={onNavigate}>{shellMessages.nav.home}</NavLink>
+          <NavLink href="/history" current={isHistory} onNavigate={onNavigate}>{shellMessages.nav.history}</NavLink>
+          <NavLink href="/#katalog-alat" current={isCatalog} onNavigate={onNavigate}>{shellMessages.nav.catalog}</NavLink>
+          <NavLink href="/settings" current={isSettings} onNavigate={onNavigate}>{shellMessages.nav.settings}</NavLink>
+        </nav>
       </div>
+
+      <main id="main-content" className="shell-main" tabIndex={-1}>{children}</main>
     </div>
   );
 }

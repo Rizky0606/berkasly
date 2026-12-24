@@ -4,6 +4,7 @@ import type { ChangeEvent } from 'react';
 
 import type { ToolOptionsSchema } from '@berkasly/core';
 import { messages } from '../../messages/id';
+import { CheckCircleIcon } from '../ui/Icons';
 
 export interface OptionsFormProps {
   schema: ToolOptionsSchema;
@@ -29,6 +30,10 @@ function updateValue(
   return event.target.value;
 }
 
+function formatEnumLabel(raw: string): string {
+  return raw.replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
 export default function OptionsForm({ schema, value, onChange, disabled = false }: Readonly<OptionsFormProps>) {
   const properties = Object.entries(schema.properties);
 
@@ -51,16 +56,14 @@ export default function OptionsForm({ schema, value, onChange, disabled = false 
 
   if (properties.length === 0) {
     return (
-      <section aria-labelledby="options-title">
-        <h2 id="options-title">{messages.tool.optionsTitle}</h2>
-        <p className="tool-muted">{messages.tool.noOptions}</p>
+      <section aria-label={messages.tool.optionsTitle}>
+        <p className="tool-muted" style={{ margin: 0 }}>{messages.tool.noOptions}</p>
       </section>
     );
   }
 
   return (
-    <section aria-labelledby="options-title">
-      <h2 id="options-title">{messages.tool.optionsTitle}</h2>
+    <section aria-label={messages.tool.optionsTitle}>
       <div className="options-fields">
         {properties.map(([name, property]) => {
           if (!isVisible(property)) return null;
@@ -75,16 +78,44 @@ export default function OptionsForm({ schema, value, onChange, disabled = false 
             'aria-describedby': descriptionId
           };
 
+          const usePresetCards = property.enum !== undefined && name === 'preset' && property.enum.length <= 4;
 
           return (
             <div className="option-field" key={name}>
-              <label htmlFor={id}>{property.title}</label>
-              {property.enum !== undefined ? (
+              {property.type !== 'boolean' && (
+                usePresetCards
+                  ? <span id={`${id}-label`}>{property.title}</span>
+                  : <label htmlFor={id}>{property.title}</label>
+              )}
+
+              {usePresetCards && property.enum !== undefined ? (
+                <div className="preset-grid" role="radiogroup" aria-labelledby={`${id}-label`} aria-describedby={descriptionId}>
+                  {property.enum.map((option) => {
+                    const selected = String(current) === String(option);
+                    return (
+                      <button
+                        key={String(option)}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        disabled={disabled}
+                        className={selected ? 'preset-card preset-card-active' : 'preset-card'}
+                        onClick={() => changeValue(name, option)}
+                      >
+                        <div className="preset-card-top">
+                          <span className="preset-card-title">{formatEnumLabel(String(option))}</span>
+                          {selected && <CheckCircleIcon size={16} />}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : property.enum !== undefined ? (
                 <select {...common} value={String(current)} onChange={(event) => changeValue(name, updateValue(event, property))}>
                   {property.enum.map((option) => <option key={String(option)} value={String(option)}>{String(option)}</option>)}
                 </select>
               ) : property.type === 'boolean' ? (
-                <label className="option-checkbox">
+                <label className="option-checkbox" htmlFor={id}>
                   <input {...common} type="checkbox" checked={current === true} onChange={(event) => changeValue(name, updateValue(event, property))} />
                   <span>{property.title}</span>
                 </label>

@@ -3,8 +3,20 @@
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from 'react';
 
 import { messages } from '../../messages/id';
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  CheckCircleIcon,
+  FileDocIcon,
+  FilePdfIcon,
+  ImageIcon,
+  PlusIcon,
+  TrashIcon,
+  UploadCloudIcon
+} from '../ui/Icons';
 
-type UploadState = 'pending' | 'uploading' | 'completed' | 'error';
+export type UploadState = 'pending' | 'uploading' | 'completed' | 'error';
+
 export interface UploadedFile {
   id: string;
   name: string;
@@ -14,7 +26,7 @@ export interface UploadedFile {
   height?: number;
 }
 
-interface UploadItem {
+export interface UploadItem {
   key: string;
   file: File;
   state: UploadState;
@@ -24,6 +36,12 @@ interface UploadItem {
   width?: number;
   height?: number;
 }
+
+export interface DropzoneQueueActions {
+  remove: (item: UploadItem) => void;
+  retry: (item: UploadItem) => void;
+}
+
 interface FileDtoResponse { files: Array<{ id: string; name?: string; mime?: string; sizeBytes?: number }> }
 
 async function readImageDimensions(file: File): Promise<{ width: number; height: number } | undefined> {
@@ -54,6 +72,28 @@ async function readImageDimensions(file: File): Promise<{ width: number; height:
   }
 }
 
+export function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function fileExtensionLabel(name: string): string {
+  const parts = name.split('.');
+  return parts.length > 1 ? (parts.at(-1) ?? '').toUpperCase() : 'FILE';
+}
+
+function FileTypeIcon({ name, mime }: Readonly<{ name: string; mime: string }>) {
+  const lower = name.toLowerCase();
+  if (mime === 'application/pdf' || lower.endsWith('.pdf')) {
+    return <span className="icon-box icon-box-sm icon-box-peach"><FilePdfIcon size={18} /></span>;
+  }
+  if (mime.startsWith('image/') || /\.(png|jpe?g|webp|heic|heif|gif|svg)$/i.test(lower)) {
+    return <span className="icon-box icon-box-sm icon-box-terra"><ImageIcon size={18} /></span>;
+  }
+  return <span className="icon-box icon-box-sm icon-box-teal"><FileDocIcon size={18} /></span>;
+}
+
 export interface DropzoneProps {
   acceptedMime?: readonly string[];
   acceptedExtensions?: readonly string[];
@@ -61,7 +101,12 @@ export interface DropzoneProps {
   maxBytes?: number;
   hint?: string;
   onUploadedFilesChange?: (files: UploadedFile[]) => void;
+  onItemsChange?: (items: UploadItem[], actions: DropzoneQueueActions) => void;
   reorderable?: boolean;
+  variant?: 'default' | 'bento' | 'compact';
+  hideList?: boolean;
+  dropzoneTitle?: string;
+  dropzoneSubtitle?: string;
 }
 
 const uploadMessages = messages.upload;
@@ -106,7 +151,12 @@ export default function Dropzone({
   maxBytes = DEFAULT_MAX_BYTES,
   hint,
   onUploadedFilesChange,
-  reorderable = false
+  onItemsChange,
+  reorderable = false,
+  variant = 'default',
+  hideList = false,
+  dropzoneTitle,
+  dropzoneSubtitle
 }: Readonly<DropzoneProps>) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [items, setItems] = useState<UploadItem[]>([]);
@@ -218,33 +268,206 @@ export default function Dropzone({
     });
   }
 
+  const removeRef = useRef(remove);
+  const retryRef = useRef(upload);
+  removeRef.current = remove;
+  retryRef.current = upload;
+
+  useEffect(() => {
+    if (onItemsChange === undefined) return;
+    onItemsChange(items, {
+      remove: (item) => removeRef.current(item),
+      retry: (item) => retryRef.current(item)
+    });
+  }, [items, onItemsChange]);
+
+  const titleText = dropzoneTitle ?? uploadMessages.choose;
+  const subText = dropzoneSubtitle ?? (variant === 'bento' ? uploadMessages.privacyNote : messages.tool.dropzoneSubtitle);
+  const hintText = hint ?? uploadMessages.hint;
+
   return (
-    <section aria-labelledby="upload-title">
-      <h1 id="upload-title">{uploadMessages.title}</h1>
-      <div
-        role="button" tabIndex={0} aria-describedby="upload-hint"
-        onClick={() => inputRef.current?.click()} onKeyDown={onKeyDown}
-        onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
-        onDragLeave={() => setDragging(false)} onDrop={onDrop}
+    <section aria-label={uploadMessages.title}>
+      {variant === 'bento' ? (
+        <div
+          className="dropzone-bento"
+          role="button"
+          tabIndex={0}
+          aria-describedby="upload-hint"
+          onClick={() => inputRef.current?.click()}
+          onKeyDown={onKeyDown}
+          onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+          aria-label={titleText}
+          data-dragging={dragging}
+        >
+          <span className="icon-box icon-box-surface" aria-hidden="true">
+            <UploadCloudIcon size={24} />
+          </span>
+          <p className="dropzone-bento-title">{titleText}</p>
+          <p className="dropzone-bento-sub">{subText}</p>
+          <button
+            type="button"
+            className="button-primary"
+            onClick={(event) => {
+              event.stopPropagation();
+              inputRef.current?.click();
+            }}
+          >
+            {uploadMessages.chooseButton}
+          </button>
+          <p id="upload-hint" className="dropzone-bento-hint">{hintText}</p>
+        </div>
+      ) : variant === 'compact' ? (
+        <div
+          className="dropzone-compact-bar"
+          role="button"
+          tabIndex={0}
+          aria-describedby="upload-hint"
+          onClick={() => inputRef.current?.click()}
+          onKeyDown={onKeyDown}
+          onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+          aria-label={titleText}
+          data-dragging={dragging}
+        >
+          <div className="dropzone-compact-left">
+            <span className="icon-box icon-box-surface" aria-hidden="true">
+              <UploadCloudIcon size={22} />
+            </span>
+            <div>
+              <p className="dropzone-compact-title">{titleText}</p>
+              <p id="upload-hint" className="dropzone-compact-sub">{subText}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="button-secondary"
+            onClick={(event) => {
+              event.stopPropagation();
+              inputRef.current?.click();
+            }}
+          >
+            <PlusIcon size={16} />
+            <span>{messages.tool.addFile}</span>
+          </button>
+        </div>
+      ) : (
+        <div
+          className="dropzone-default-box"
+          role="button"
+          tabIndex={0}
+          aria-describedby="upload-hint"
+          onClick={() => inputRef.current?.click()}
+          onKeyDown={onKeyDown}
+          onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+          aria-label={titleText}
+          data-dragging={dragging}
+        >
+          <p className="dropzone-bento-title">{titleText}</p>
+          <p id="upload-hint" className="dropzone-bento-hint">{hintText}</p>
+        </div>
+      )}
+
+      <input
+        ref={inputRef}
+        hidden
+        type="file"
+        multiple
+        accept={acceptedExtensions.join(',') || acceptedMime.join(',')}
+        onChange={onInput}
         aria-label={uploadMessages.choose}
-        data-dragging={dragging}
-      >
-        <p>{uploadMessages.choose}</p><p id="upload-hint">{hint ?? uploadMessages.hint}</p>
-      </div>
-      <input ref={inputRef} hidden type="file" multiple accept={acceptedExtensions.join(',') || acceptedMime.join(',')} onChange={onInput} aria-label={uploadMessages.choose} />
-      <ul>
-        {items.map((item) => <li key={item.key}>
-          <span>{item.file.name}</span> <span>{item.state === 'uploading' ? `${item.progress}%` : uploadMessages.status[item.state]}</span>
-          {item.error !== null && <span role="alert">{item.error}</span>}
-          {reorderable && <>
-            <button type="button" onClick={() => moveItem(item.key, -1)} disabled={items[0]?.key === item.key} aria-label={uploadMessages.moveUp}>{uploadMessages.moveUp}</button>
-            <button type="button" onClick={() => moveItem(item.key, 1)} disabled={items.at(-1)?.key === item.key} aria-label={uploadMessages.moveDown}>{uploadMessages.moveDown}</button>
-          </>}
-          <button type="button" onClick={() => remove(item)}>{uploadMessages.remove}</button>
-          {item.state === 'error' && <button type="button" onClick={() => upload(item)}>{uploadMessages.retry}</button>}
-        </li>)}
-      </ul>
-      <p role="status" aria-live="polite">{items.length === 0 ? uploadMessages.empty : uploadMessages.count(items.length)}</p>
+      />
+
+      {!hideList && items.length > 0 && (
+        <>
+          <div className="source-files-header">
+            <h3>{messages.tool.sourceFilesTitle(items.length)}</h3>
+            {reorderable && <span>{messages.tool.reorderHint}</span>}
+          </div>
+          <ul className="source-file-list">
+            {items.map((item) => (
+              <li
+                className={item.state === 'error' ? 'source-file-card source-file-card-error' : 'source-file-card'}
+                key={item.key}
+              >
+                <div className="source-file-left">
+                  <FileTypeIcon name={item.file.name} mime={item.file.type} />
+                  <div className="source-file-info">
+                    <p className="source-file-name" title={item.file.name}>{item.file.name}</p>
+                    <div className="source-file-meta">
+                      <span>{formatFileSize(item.file.size)}</span>
+                      <span aria-hidden="true">•</span>
+                      <span>{fileExtensionLabel(item.file.name)}</span>
+                      <span aria-hidden="true">•</span>
+                      {item.state === 'completed' ? (
+                        <span className="source-file-status-ok">
+                          <CheckCircleIcon size={13} />
+                          {uploadMessages.status.completed}
+                        </span>
+                      ) : item.state === 'uploading' ? (
+                        <span>{item.progress}%</span>
+                      ) : item.state === 'error' ? (
+                        <span className="source-file-status-err" role="alert">
+                          {item.error ?? uploadMessages.status.error}
+                        </span>
+                      ) : (
+                        <span>{uploadMessages.status.pending}</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <div className="source-file-actions">
+                  {item.state === 'error' && (
+                    <button type="button" className="button-quiet" onClick={() => upload(item)}>
+                      {uploadMessages.retry}
+                    </button>
+                  )}
+                  {reorderable && (
+                    <>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        onClick={() => moveItem(item.key, -1)}
+                        disabled={items[0]?.key === item.key}
+                        aria-label={uploadMessages.moveUp}
+                        title={uploadMessages.moveUp}
+                      >
+                        <ArrowUpIcon size={16} />
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        onClick={() => moveItem(item.key, 1)}
+                        disabled={items.at(-1)?.key === item.key}
+                        aria-label={uploadMessages.moveDown}
+                        title={uploadMessages.moveDown}
+                      >
+                        <ArrowDownIcon size={16} />
+                      </button>
+                    </>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-button icon-button-danger"
+                    onClick={() => remove(item)}
+                    aria-label={uploadMessages.remove}
+                    title={uploadMessages.remove}
+                  >
+                    <TrashIcon size={16} />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p className="dropzone-sr-status" role="status" aria-live="polite">
+        {items.length === 0 ? uploadMessages.empty : uploadMessages.count(items.length)}
+      </p>
     </section>
   );
 }

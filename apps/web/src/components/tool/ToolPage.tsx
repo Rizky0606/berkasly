@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 
@@ -7,6 +8,14 @@ import type { ToolDefinition } from '@berkasly/core';
 import Dropzone, { type UploadedFile } from '../upload/Dropzone';
 import OptionsForm from './OptionsForm';
 import PageOrderEditor, { type PageOrder } from './PageOrderEditor';
+import {
+  ArrowRightIcon,
+  ChevronRightIcon,
+  DatabaseIcon,
+  FilePdfIcon,
+  LayersIcon,
+  SlidersIcon
+} from '../ui/Icons';
 import { messages } from '../../messages/id';
 
 function initialOptions(tool: ToolDefinition): Record<string, unknown> {
@@ -61,6 +70,15 @@ function resizePreview(options: Record<string, unknown>, file: UploadedFile): st
   return `${file.width} × ${file.height} px → ${width} × ${height} px`;
 }
 
+const PDF_TARGET_PRESETS = [
+  { value: 100_000, label: messages.tool.pdfTargetPresets.kb100 },
+  { value: 200_000, label: messages.tool.pdfTargetPresets.kb200 },
+  { value: 500_000, label: messages.tool.pdfTargetPresets.kb500 },
+  { value: 1_000_000, label: messages.tool.pdfTargetPresets.mb1 },
+  { value: 2_000_000, label: messages.tool.pdfTargetPresets.mb2 },
+  { value: 'custom' as const, label: messages.tool.pdfTargetPresets.custom }
+];
+
 export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
   const router = useRouter();
   const [uploadedFiles, setUploadedFiles] = useState<UploadedFile[]>([]);
@@ -113,27 +131,43 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
   const pdfTargetPreset = typeof options.targetBytes === 'number' && [100_000, 200_000, 500_000, 1_000_000, 2_000_000].includes(options.targetBytes)
     ? options.targetBytes
     : 'custom';
+  const formatBadge = tool.extensions.slice(0, 4).map((ext) => ext.toUpperCase()).join(', ') + (tool.extensions.length > 4 ? '…' : '');
 
   return (
     <>
       <section className="tool-header" aria-labelledby="tool-title">
-        <p className="eyebrow">{messages.tool.eyebrow}</p>
-        <h1 id="tool-title">{tool.title}</h1>
-        <p className="hero-description">{tool.description}</p>
-        <dl className="tool-limits">
-          <div><dt>{messages.tool.formatsLabel}</dt><dd>{tool.extensions.join(', ')}</dd></div>
-          <div><dt>{messages.tool.maxSizeLabel}</dt><dd>{messages.tool.maxSize(tool.maxUploadMb)}</dd></div>
-          <div><dt>{messages.tool.maxFilesLabel}</dt><dd>{tool.maxFiles}</dd></div>
-        </dl>
+        <div>
+          <nav className="breadcrumb" aria-label="Breadcrumb">
+            <Link href="/#katalog-alat">{messages.tool.catalogBreadcrumb}</Link>
+            <ChevronRightIcon size={13} />
+            <Link href="/#katalog-alat">{messages.shell.categories[tool.category]}</Link>
+            <ChevronRightIcon size={13} />
+            <span className="breadcrumb-current">{tool.title}</span>
+          </nav>
+          <h1 id="tool-title">{tool.title}</h1>
+          <p className="tool-header-desc">{tool.description}</p>
+        </div>
+
+        <div className="tool-spec-pills" aria-label={messages.tool.formatsLabel}>
+          <span className="spec-pill spec-pill-accent">
+            <FilePdfIcon size={14} />
+            {formatBadge}
+          </span>
+          <span className="spec-pill">
+            <DatabaseIcon size={14} />
+            {messages.tool.maxSize(tool.maxUploadMb)}
+          </span>
+          <span className="spec-pill">
+            <LayersIcon size={14} />
+            {messages.tool.maxFilesBadge(tool.maxFiles)}
+          </span>
+        </div>
       </section>
 
       <form className="tool-workspace" onSubmit={(event) => void submit(event)}>
-        <section className="tool-upload-panel" aria-labelledby="tool-upload-title">
-          <div className="section-heading">
-            <div><h2 id="tool-upload-title">{messages.tool.uploadTitle}</h2><p>{messages.tool.uploadDescription}</p></div>
-            <span className="section-kicker" aria-hidden="true">01</span>
-          </div>
+        <section className="tool-upload-stage" aria-label={messages.tool.uploadTitle}>
           <Dropzone
+            variant="compact"
             acceptedMime={tool.accepts}
             acceptedExtensions={tool.extensions}
             maxFiles={tool.maxFiles}
@@ -141,6 +175,8 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
             hint={uploadHint}
             onUploadedFilesChange={onUploadedFilesChange}
             reorderable={tool.operation === 'pdf.merge'}
+            dropzoneTitle={messages.upload.choose}
+            dropzoneSubtitle={messages.tool.dropzoneSubtitle}
           />
           {tool.operation === 'pdf.reorder' && uploadedFiles[0] !== undefined && (
             <PageOrderEditor
@@ -154,41 +190,61 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
         </section>
 
         <aside className="tool-options-panel" aria-labelledby="tool-options-title">
-          <div className="section-heading"><div><p className="eyebrow">{messages.tool.optionsEyebrow}</p><h2 id="tool-options-title">{messages.tool.optionsTitle}</h2></div><span className="section-kicker" aria-hidden="true">02</span></div>
+          <div className="tool-options-header">
+            <h2 id="tool-options-title">{messages.tool.optionsTitle}</h2>
+            <span className="status-pill status-pill-teal">
+              <SlidersIcon size={13} />
+              {messages.tool.studioBadge}
+            </span>
+          </div>
+
           {tool.slug === 'compress-pdf-target-size' && (
-            <section className="tool-advisory" aria-labelledby="pdf-target-presets-title">
-              <strong id="pdf-target-presets-title">{messages.tool.pdfTargetPresetTitle}</strong>
-              <select
-                aria-label={messages.tool.pdfTargetPresetLabel}
-                value={String(pdfTargetPreset)}
-                disabled={submitting}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  setOptions((current) => ({ ...current, targetBytes: value === 'custom' ? undefined : Number(value) }));
-                }}
-              >
-                <option value="100000">{messages.tool.pdfTargetPresets.kb100}</option>
-                <option value="200000">{messages.tool.pdfTargetPresets.kb200}</option>
-                <option value="500000">{messages.tool.pdfTargetPresets.kb500}</option>
-                <option value="1000000">{messages.tool.pdfTargetPresets.mb1}</option>
-                <option value="2000000">{messages.tool.pdfTargetPresets.mb2}</option>
-                <option value="custom">{messages.tool.pdfTargetPresets.custom}</option>
-              </select>
-            </section>
+            <div className="option-field" aria-labelledby="pdf-target-presets-title">
+              <span id="pdf-target-presets-title">{messages.tool.pdfTargetPresetTitle}</span>
+              <div className="target-pills" role="group" aria-label={messages.tool.pdfTargetPresetLabel}>
+                {PDF_TARGET_PRESETS.map((preset) => {
+                  const active = pdfTargetPreset === preset.value;
+                  return (
+                    <button
+                      key={String(preset.value)}
+                      type="button"
+                      disabled={submitting}
+                      className={active ? 'target-pill target-pill-active' : 'target-pill'}
+                      onClick={() => setOptions((current) => ({ ...current, targetBytes: preset.value === 'custom' ? undefined : preset.value }))}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           )}
-          {tool.operation !== 'pdf.reorder' && <OptionsForm schema={tool.options} value={options} onChange={setOptions} disabled={submitting} />}
+
+          {tool.operation !== 'pdf.reorder' && (
+            <OptionsForm schema={tool.options} value={options} onChange={setOptions} disabled={submitting} />
+          )}
+
           {['pdf.protect', 'pdf.unlock'].includes(tool.operation) && (
-            <label className="option-field">
-              <span>{messages.tool.secretLabel}</span>
-              <input type="password" autoComplete="new-password" value={secret} required disabled={submitting} onChange={(event) => setSecret(event.target.value)} />
-              <small>{messages.tool.secretDescription}</small>
-            </label>
+            <div className="option-field">
+              <label htmlFor="tool-secret-input">{messages.tool.secretLabel}</label>
+              <input
+                id="tool-secret-input"
+                type="password"
+                autoComplete="new-password"
+                value={secret}
+                required
+                disabled={submitting}
+                onChange={(event) => setSecret(event.target.value)}
+              />
+              <p className="option-description">{messages.tool.secretDescription}</p>
+            </div>
           )}
+
           {tool.operation === 'image.resize' && (
             <section className="resize-preview" aria-labelledby="resize-preview-title">
               <h3 id="resize-preview-title">{messages.tool.resizePreviewTitle}</h3>
               {resizePreviews.length === 0 ? (
-                <p className="tool-muted">{messages.tool.resizePreviewEmpty}</p>
+                <p className="tool-muted" style={{ margin: 0 }}>{messages.tool.resizePreviewEmpty}</p>
               ) : (
                 <ul>
                   {resizePreviews.map(({ file, dimensions }) => (
@@ -198,20 +254,25 @@ export default function ToolPage({ tool }: Readonly<{ tool: ToolDefinition }>) {
               )}
             </section>
           )}
+
           {tool.operation === 'compress.target_size' && uploadedFiles.some((file) => file.mime === 'image/png') && (
             <section className="tool-advisory" role="note" aria-label={messages.tool.targetSizePngTitle}>
               <strong>{messages.tool.targetSizePngTitle}</strong>
               <p>{messages.tool.targetSizePngDescription}</p>
             </section>
           )}
-          <div className="tool-summary" role="status" aria-live="polite">
-            <strong>{messages.tool.selectedFiles(uploadedFiles.length)}</strong>
-            <span>{totalBytes > 0 ? formatBytes(totalBytes) : messages.tool.noFileSelected}</span>
+
+          <div className="tool-summary-footer">
+            <div className="tool-summary-line" role="status" aria-live="polite">
+              {messages.tool.selectedFiles(uploadedFiles.length)}
+              {totalBytes > 0 ? ` • Total ${formatBytes(totalBytes)}` : ''}
+            </div>
+            <button className="button-primary tool-submit" type="submit" disabled={!canSubmit}>
+              <span>{submitting ? messages.tool.processing : messages.tool.process}</span>
+              {!submitting && <ArrowRightIcon size={17} />}
+            </button>
+            {error !== null && <p className="tool-error" role="alert">{error}</p>}
           </div>
-          <button className="button-primary tool-submit" type="submit" disabled={!canSubmit}>
-            {submitting ? messages.tool.processing : messages.tool.process}
-          </button>
-          {error !== null && <p className="tool-error" role="alert">{error}</p>}
         </aside>
       </form>
     </>
