@@ -40,6 +40,8 @@ jobs:
         run: pnpm test
       - name: Security tests
         run: pnpm test:security
+      - name: Verify Cloudflare secret isolation
+        run: bash tests/integration/cloudflare-secret.sh
 
   e2e:
     runs-on: ubuntu-24.04

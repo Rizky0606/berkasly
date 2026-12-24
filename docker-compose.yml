@@ -74,6 +74,7 @@ services:
       dockerfile: infra/docker/web.Dockerfile
     environment:
       ALERT_WEBHOOK_TOKEN: ""
+      CF_TUNNEL_TOKEN: "" # Override legacy .env values; only cloudflared receives the secret file.
     volumes:
       - appdata:/data
     user: "10001:10001"
@@ -101,6 +102,8 @@ services:
     build:
       context: .
       dockerfile: infra/docker/worker.Dockerfile   # berisi ghostscript, qpdf, poppler-utils, libheif-examples, fonts
+    environment:
+      CF_TUNNEL_TOKEN: "" # Override legacy .env values; only cloudflared receives the secret file.
     volumes:
       - appdata:/data
       - workdata:/work
