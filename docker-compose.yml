@@ -26,6 +26,8 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     networks:
+      # Docker requires at least one non-internal network to publish host ports (Tailscale bind).
+      edge: {}
       internal: {}
       tunnel-origin:
         ipv4_address: 172.31.255.3
@@ -231,6 +233,8 @@ services:
     security_opt: ["no-new-privileges:true"]
 
 networks:
+  # Non-internal bridge required so Docker publishes Caddy ports on CADDY_BIND_IP (Tailscale).
+  edge: {}
   # Private origin path; only Caddy and cloudflared join this network.
   tunnel-origin:
     internal: true
