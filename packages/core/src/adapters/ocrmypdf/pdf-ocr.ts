@@ -4,10 +4,10 @@ import { basename, extname, join } from 'node:path';
 import { pdfOcrOptionsSchema, type PdfOcrOptions } from '../../contracts/operations/pdf-ocr.js';
 import { safeExec, type SafeExecOptions, type SafeExecResult } from '../../exec/safe-exec.js';
 import { AppError, ErrorCode } from '../../errors.js';
+import { pdfPageLimit } from '../../validation/pdf-page-limit.js';
 import type { Adapter, AdapterContext, AdapterInputFile, AdapterResult } from '../types.js';
 
 const PDF_MIME = 'application/pdf';
-const OCR_PAGE_LIMIT = 50;
 const OCR_TESSERACT_TIMEOUT_SECONDS = 120;
 const QPDF_TIMEOUT_MS = 10_000;
 const PDFINFO_TIMEOUT_MS = 10_000;
@@ -129,7 +129,7 @@ export function createPdfOcrAdapter(executor: PdfOcrExecutor = safeExec): Adapte
       if (inputStat === null || !inputStat.isFile() || inputStat.size <= 0) throw genericError(ErrorCode.CORRUPT_FILE);
 
       const pageCount = await readInputPageCount(input, executor, context.signal, context.workDir);
-      const maxPages = Math.min(context.limits.maxPdfPages, OCR_PAGE_LIMIT);
+      const maxPages = pdfPageLimit('pdf.ocr', context.limits.maxPdfPages);
       if (pageCount > maxPages) throw genericError(ErrorCode.TOO_MANY_PAGES);
 
       const outputPath = join(context.workDir, 'ocr-searchable.pdf');

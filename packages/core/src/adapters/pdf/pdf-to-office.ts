@@ -2,6 +2,7 @@ import { lstat } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import { safeExec, type SafeExecOptions, type SafeExecResult } from '../../exec/safe-exec.js';
 import { AppError, ErrorCode } from '../../errors.js';
+import { pdfPageLimit } from '../../validation/pdf-page-limit.js';
 import type { Adapter, AdapterContext, AdapterInputFile, AdapterResult } from '../types.js';
 import { pdfToDocxOptionsSchema, type PdfToDocxOptions } from '../../contracts/operations/pdf-to-docx.js';
 import { pdfToXlsxOptionsSchema, type PdfToXlsxOptions } from '../../contracts/operations/pdf-to-xlsx.js';
@@ -54,9 +55,10 @@ async function ensureOutput(path: string): Promise<void> {
 
 function createAdapter<T>(format: Format, executor: Executor): Adapter<T> {
   const docx = format === 'docx';
+  const operation = docx ? 'pdf.to_docx' : 'pdf.to_xlsx';
   return {
     id: docx ? 'docx-from-pdf.pdf-to-docx' : 'camelot.pdf-to-xlsx',
-    operation: docx ? 'pdf.to_docx' : 'pdf.to_xlsx', resourceClass: 'heavy',
+    operation, resourceClass: 'heavy',
     optionsSchema: (docx ? pdfToDocxOptionsSchema : pdfToXlsxOptionsSchema) as Adapter<T>['optionsSchema'],
     canHandle: (inputs: Pick<AdapterInputFile, 'mime' | 'sizeBytes'>[]) => inputs.length === 1 && inputs[0]?.mime === PDF_MIME,
     async run(context: AdapterContext<T>): Promise<AdapterResult> {
@@ -77,7 +79,7 @@ function createAdapter<T>(format: Format, executor: Executor): Adapter<T> {
       try { countResult = await executor('qpdf', ['--show-npages', input.path], opts); }
       catch (cause) { if (preserved(cause)) throw cause; throw error(ErrorCode.CORRUPT_FILE); }
       const sourcePageCount = pageCount(countResult, ErrorCode.CORRUPT_FILE);
-      if (sourcePageCount > Math.min(context.limits.maxPdfPages, 50)) throw error(ErrorCode.TOO_MANY_PAGES);
+      if (sourcePageCount > pdfPageLimit(operation, context.limits.maxPdfPages)) throw error(ErrorCode.TOO_MANY_PAGES);
       await context.progress('processing');
       const outputPath = join(context.workDir, `converted.${format}`);
       let ruledTableCount = 0;

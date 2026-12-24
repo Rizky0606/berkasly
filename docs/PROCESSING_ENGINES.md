@@ -39,9 +39,9 @@ Angka limit/timeout adalah **titik awal**; ubah berdasarkan benchmark (`tools/be
 |---|---:|---|
 | `MAX_UPLOAD_MB` | 100 | semua upload |
 | `MAX_BATCH_FILES` | 10 | file per job |
-| `MAX_PDF_PAGES` | 500 | semua operasi PDF |
-| Batas halaman OCR | 50 | `pdf.ocr` (lebih rendah dari `MAX_PDF_PAGES`) |
-| Batas halaman PDF→Office | `min(MAX_PDF_PAGES, 50)` | `pdf.to_docx`, `pdf.to_xlsx` |
+| `MAX_PDF_PAGES` | 500 | batas umum operasi PDF dan verifikasi output PDF |
+| Batas halaman OCR | `min(MAX_PDF_PAGES, 50)` | input dan output `pdf.ocr` |
+| Batas halaman PDF→Office | `min(MAX_PDF_PAGES, 50)` | input PDF dan preview PDF `pdf.to_docx`, `pdf.to_xlsx` |
 | Batas ukuran output PDF→Office | 100 MiB | `pdf.to_docx`, `pdf.to_xlsx` |
 | Watchdog PDF→Office | 600 dtk | `pdf.to_docx`, `pdf.to_xlsx` |
 | `MAX_IMAGE_MEGAPIXELS` | 100 | gambar (set `limitInputPixels` Sharp) |

@@ -11,6 +11,7 @@ import {
   createStorageKey,
   detectMagicBytes,
   detectMagicBytesFromParts,
+  pdfPageLimit,
   toAppError,
   type Adapter,
   type AdapterInputFile,
@@ -424,6 +425,7 @@ export async function processJob(
       }
     }
     const limits = limitsFromConfig(dependencies.config);
+    const maxPdfPages = pdfPageLimit(job.operation, limits.maxPdfPages);
     await updateStage(dependencies.database, job.id, 'validating');
     await dependencies.database.job.updateMany({
       where: { id: job.id, status: JobStatus.RUNNING },
@@ -538,11 +540,7 @@ export async function processJob(
           const checked = await verifyOutput(output, item.workDir, {
             pdfExecutor: dependencies.pdfExecutor,
             signal: abort.controller.signal,
-            maxPdfPages: output.mime === 'application/pdf'
-              ? (job.operation === 'pdf.protect' || job.operation === 'pdf.unlock' || job.operation === 'pdf.watermark'
-                ? dependencies.config.MAX_PDF_PAGES
-                : Math.min(dependencies.config.MAX_PDF_PAGES, 50))
-              : dependencies.config.MAX_PDF_PAGES,
+            maxPdfPages,
             ...(job.operation === 'pdf.protect' && passwordFile !== undefined ? { passwordFile } : {}),
             maxImagePixels: dependencies.config.MAX_IMAGE_MEGAPIXELS * 1_000_000,
             ...(job.operation === 'image.svg_to_raster' ? { maxImageEdge: MAX_SVG_RASTER_EDGE } : {})
@@ -589,7 +587,7 @@ export async function processJob(
             const preview = await verifyOutput({ ...pdfOutput, role: 'PREVIEW' }, item.workDir, {
               pdfExecutor: dependencies.pdfExecutor,
               signal: abort.controller.signal,
-              maxPdfPages: Math.min(dependencies.config.MAX_PDF_PAGES, 50)
+              maxPdfPages
             });
             preview.sourcePath = officeOutput.output.path;
             previews.push(preview);

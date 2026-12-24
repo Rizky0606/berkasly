@@ -773,7 +773,10 @@ describe('processJob', () => {
     }
   });
 
-  it('rolls back a DOCX job when the generated preview PDF fails verification', async () => {
+  it.each([
+    { pageCount: 1, invalidPdf: true, error: ErrorCode.OUTPUT_INVALID },
+    { pageCount: 51, invalidPdf: false, error: ErrorCode.TOO_MANY_PAGES }
+  ])('rolls back PDF→DOCX when its preview fails with $error', async ({ pageCount, invalidPdf, error }) => {
     const pdf = await validPdfBytes();
     const fixture = await makeFixture(makeAdapter(async (context) => {
       const path = join(context.workDir, 'report.docx');
@@ -787,13 +790,14 @@ describe('processJob', () => {
       await writeFile(path, await validPdfBytes());
       return { outputs: [{ path, mime: 'application/pdf', suggestedName: 'preview.pdf', role: 'OUTPUT' }], warnings: [] };
     });
+    fixture.dependencies.config.MAX_PDF_PAGES = 100;
     fixture.dependencies.pdfExecutor = vi.fn<PdfExecutor>(async (_command, args = []) => ({
-      stdout: args[0] === '--show-npages' ? '1\n' : '', stderr: '',
-      exitCode: args[0] === '--check' && args[1]?.endsWith('preview.pdf') ? 2 : 0, signal: null
+      stdout: args[0] === '--show-npages' ? `${pageCount}\n` : '', stderr: '',
+      exitCode: invalidPdf && args[0] === '--check' && args[1]?.endsWith('preview.pdf') ? 2 : 0, signal: null
     }));
     try {
       await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'pdf.to_docx' }, fixture.dependencies))
-        .rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+        .rejects.toMatchObject({ code: error });
       expect(fixture.state.job.status).toBe(JobStatus.FAILED);
       expect(fixture.state.outputs).toHaveLength(0);
       expect(await isPresent(fixture.workDir)).toBe(false);
@@ -1384,23 +1388,27 @@ describe('processJob', () => {
   });
 
   it.each([
-    { pageCount: 51, status: JobStatus.COMPLETED, errorCode: null },
-    { pageCount: 101, status: JobStatus.FAILED, errorCode: ErrorCode.TOO_MANY_PAGES }
-  ])('uses MAX_PDF_PAGES for watermark output verification ($pageCount pages)', async ({ pageCount, status, errorCode }) => {
+    { operation: 'pdf.watermark', limit: 100, pageCount: 51, status: JobStatus.COMPLETED, errorCode: null },
+    { operation: 'pdf.watermark', limit: 100, pageCount: 101, status: JobStatus.FAILED, errorCode: ErrorCode.TOO_MANY_PAGES },
+    { operation: 'pdf.ocr', limit: 100, pageCount: 50, status: JobStatus.COMPLETED, errorCode: null },
+    { operation: 'pdf.ocr', limit: 100, pageCount: 51, status: JobStatus.FAILED, errorCode: ErrorCode.TOO_MANY_PAGES },
+    { operation: 'pdf.ocr', limit: 20, pageCount: 21, status: JobStatus.FAILED, errorCode: ErrorCode.TOO_MANY_PAGES }
+  ] as const)('verifies $operation output with $pageCount pages (configured limit $limit)', async ({ operation, limit, pageCount, status, errorCode }) => {
+    const pdf = await validPdfBytes();
     const adapter = makeAdapter(async (context) => {
-      const path = join(context.workDir, 'watermarked.pdf');
-      await writeFile(path, await validPdfBytes());
-      return { outputs: [{ path, mime: 'application/pdf', suggestedName: 'watermarked.pdf', role: 'OUTPUT' }], warnings: [] };
-    }, 'pdf.watermark');
+      const path = join(context.workDir, 'result.pdf');
+      await writeFile(path, pdf);
+      return { outputs: [{ path, mime: 'application/pdf', suggestedName: 'result.pdf', role: 'OUTPUT' }], warnings: [] };
+    }, operation);
     const fixture = await makeFixture(adapter, {
-      operation: 'pdf.watermark', fixtureBytes: await validPdfBytes(), originalName: 'laporan.pdf', mime: 'application/pdf'
+      operation, fixtureBytes: pdf, originalName: 'laporan.pdf', mime: 'application/pdf'
     });
-    fixture.dependencies.config.MAX_PDF_PAGES = 100;
+    fixture.dependencies.config.MAX_PDF_PAGES = limit;
     fixture.dependencies.pdfExecutor = vi.fn<PdfExecutor>(async (_command, args = []) => ({
       stdout: args[0] === '--show-npages' ? `${pageCount}\n` : '', stderr: '', exitCode: 0, signal: null
     }));
     try {
-      const processing = processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'pdf.watermark' }, fixture.dependencies);
+      const processing = processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation }, fixture.dependencies);
       if (status === JobStatus.COMPLETED) await processing;
       else await expect(processing).rejects.toMatchObject({ code: ErrorCode.TOO_MANY_PAGES });
       expect(fixture.state.job.status).toBe(status);
@@ -1442,13 +1450,14 @@ describe('processJob', () => {
     const executor = vi.fn<PdfCompressExecutor>(async (command, args = []) => {
       if (command === 'qpdf' && args[0] === '--check') return { stdout: '', stderr: '', exitCode: 0, signal: null };
       if (command === 'qpdf' && args[0] === '--show-npages') {
-        return { stdout: args[1]?.endsWith('merged.pdf') === true ? '2\n' : '1\n', stderr: '', exitCode: 0, signal: null };
+        return { stdout: args[1]?.endsWith('merged.pdf') === true ? '60\n' : '30\n', stderr: '', exitCode: 0, signal: null };
       }
       if (command === 'qpdf' && args[0] === '--empty') { const output = args.at(-1); if (output) await writeFile(output, pdf); }
       return { stdout: '', stderr: '', exitCode: 0, signal: null };
     });
     const fixture = await makeBatchFixture(createQpdfPdfMergeAdapter(executor), [{ originalName: 'kedua.pdf' }]);
     fixture.state.job.operation = 'pdf.merge';
+    fixture.dependencies.config.MAX_PDF_PAGES = 60;
     const inputs = fixture.state.job.inputs as Array<{ file: { mime: string; storageKey: string; sizeBytes: bigint } }>;
     inputs.forEach((entry) => { entry.file.mime = 'application/pdf'; entry.file.sizeBytes = BigInt(pdf.length); });
     for (const entry of inputs) {
@@ -1468,7 +1477,7 @@ describe('processJob', () => {
       expect(mergeArgs?.[5]).toContain('merged.pdf');
       expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(1);
       expect(fixture.state.outputs.filter((output) => output.role === FileRole.PREVIEW)).toHaveLength(1);
-      expect(fixture.state.outputs.find((output) => output.role === FileRole.OUTPUT)?.pageCount).toBe(2);
+      expect(fixture.state.outputs.find((output) => output.role === FileRole.OUTPUT)?.pageCount).toBe(60);
       expect(await isPresent(fixture.workDir)).toBe(false);
     } finally { await fixture.cleanup(); }
   });

@@ -12,6 +12,7 @@ export * from './validation/magic.js';
 export * from './validation/xlsx.js';
 export * from './validation/allowlist.js';
 export * from './validation/inspect.js';
+export * from './validation/pdf-page-limit.js';
 export * from './jobs/contracts.js';
 export * from './contracts/operations/image-compress.js';
 export * from './contracts/operations/image-convert.js';
