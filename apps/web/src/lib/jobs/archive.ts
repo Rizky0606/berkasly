@@ -1,6 +1,6 @@
 import { Readable } from 'node:stream';
 
-import { AppError, ErrorCode, type BerkaslyConfig, type StorageDriver } from '@berkasly/core';
+import { AppError, ErrorCode, maxZipTotalBytes, type BerkaslyConfig, type StorageDriver } from '@berkasly/core';
 
 type ArchiveFile = {
   originalName: string;
@@ -103,7 +103,7 @@ export function createArchiveStream(
   if (files.length > Math.min(config.ZIP_MAX_ENTRIES, UINT16_MAX)) {
     throw new AppError(ErrorCode.TOO_MANY_FILES, 'Jumlah file dalam arsip melebihi batas.');
   }
-  const maximum = Math.min(config.ZIP_MAX_TOTAL_MB * 1024 * 1024, UINT32_MAX);
+  const maximum = Math.min(maxZipTotalBytes(config), UINT32_MAX);
   let total = 0;
   for (const file of files) {
     const size = typeof file.sizeBytes === 'bigint' ? Number(file.sizeBytes) : file.sizeBytes;

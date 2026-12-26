@@ -21,7 +21,7 @@ const CUSTOM_DPIS = [120, 96, 72, 60] as const;
 
 const errorMessages: Partial<Record<ErrorCode, string>> = {
   [ErrorCode.TYPE_MISMATCH]: 'Format file tidak cocok dengan operasi yang dipilih.',
-  [ErrorCode.UNSUPPORTED_TYPE]: 'Operasi atau format file tidak didukung.',
+  [ErrorCode.UNSUPPORTED_FORMAT]: 'Operasi atau format file tidak didukung.',
   [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
   [ErrorCode.PASSWORD_PROTECTED]: 'File terlindungi kata sandi.',
   [ErrorCode.ENGINE_FAILED]: 'Engine gagal memproses file.',
@@ -42,7 +42,7 @@ function isPasswordMessage(value: unknown): boolean {
 
 function isPreservedEngineError(value: unknown): value is AppError {
   return value instanceof AppError
-    && (value.code === ErrorCode.ENGINE_UNAVAILABLE || value.code === ErrorCode.TIMEOUT || value.code === ErrorCode.CANCELLED);
+    && (value.code === ErrorCode.ENGINE_UNAVAILABLE || value.code === ErrorCode.ENGINE_TIMEOUT || value.code === ErrorCode.CANCELLED);
 }
 
 function mapCommandError(value: unknown, fallback: ErrorCode): AppError {
@@ -197,7 +197,7 @@ function createAdapter(executor: PdfCompressExecutor): Adapter<PdfTargetSizeOpti
       if (context.signal.aborted) throw cancelled();
       const input = context.inputs[0];
       if (input === undefined) throw error(ErrorCode.TYPE_MISMATCH);
-      if (input.mime !== PDF_MIME) throw error(ErrorCode.UNSUPPORTED_TYPE);
+      if (input.mime !== PDF_MIME) throw error(ErrorCode.UNSUPPORTED_FORMAT);
       const options = pdfTargetSizeOptionsSchema.parse(context.options);
       const inputBytes = await assertInput(input);
       const safeJobId = safePart(context.jobId);
@@ -213,7 +213,7 @@ function createAdapter(executor: PdfCompressExecutor): Adapter<PdfTargetSizeOpti
         await optionalPasswordPreflight(input.path, executor, context.signal, context.workDir);
         const inputPages = await readPageCount(input.path, executor, context.signal, ErrorCode.CORRUPT_FILE, context.workDir);
         if (inputPages > context.limits.maxPdfPages) {
-          throw new AppError(ErrorCode.TOO_MANY_PAGES, 'Jumlah halaman melebihi batas yang diizinkan.');
+          throw new AppError(ErrorCode.RESOURCE_LIMIT, 'Jumlah halaman melebihi batas yang diizinkan.');
         }
         if (context.signal.aborted) throw cancelled();
 

@@ -24,6 +24,11 @@ export interface QueueCounts {
   failed: number;
 }
 
+export interface WorkerHeartbeatRecord {
+  instanceId: string;
+  timestamp: string;
+}
+
 export interface JobQueueBroker {
   enqueue(queue: QueueName, data: QueueJobData): Promise<void>;
   remove(queue: QueueName, jobId: string): Promise<void>;
@@ -32,6 +37,9 @@ export interface JobQueueBroker {
   getSecret(jobId: string): Promise<string | null>;
   setAvifCapability(enabled: boolean): Promise<void>;
   getAvifCapability(): Promise<boolean>;
+  setWorkerHeartbeat(instanceId: string, timestamp: string): Promise<void>;
+  getWorkerHeartbeats(): Promise<WorkerHeartbeatRecord[]>;
+  clearWorkerHeartbeat(instanceId: string): Promise<void>;
   deleteSecret(jobId: string): Promise<void>;
   counts(): Promise<Record<QueueName, QueueCounts>>;
   close(): Promise<void>;
@@ -81,6 +89,9 @@ const SECRET_TTL_SECONDS = 24 * 60 * 60;
 const SECRET_KEY_PREFIX = 'berkasly:job-secret:';
 const AVIF_CAPABILITY_KEY = 'berkasly:worker-capabilities:avif';
 const AVIF_CAPABILITY_TTL_SECONDS = 60;
+const WORKER_HEARTBEATS_KEY = 'berkasly:worker-heartbeats';
+const WORKER_HEARTBEAT_TTL_SECONDS = 24 * 60 * 60;
+const MAX_WORKER_HEARTBEAT_INSTANCES = 100;
 
 export function createJobQueues(redisUrl: string): JobQueues {
   const connection = { url: redisUrl, maxRetriesPerRequest: null };
@@ -134,6 +145,39 @@ export function createJobQueues(redisUrl: string): JobQueues {
         return (await secrets.get(AVIF_CAPABILITY_KEY)) === 'true';
       } catch (cause) {
         throw new AppError(ErrorCode.ENGINE_UNAVAILABLE, 'Status kemampuan worker tidak dapat dibaca.', { cause });
+      }
+    },
+    async setWorkerHeartbeat(instanceId, timestamp) {
+      try {
+        await secrets.zremrangebyscore(WORKER_HEARTBEATS_KEY, '-inf', Date.now() - WORKER_HEARTBEAT_TTL_SECONDS * 1000);
+        await secrets.zadd(WORKER_HEARTBEATS_KEY, new Date(timestamp).getTime(), instanceId);
+        await secrets.expire(WORKER_HEARTBEATS_KEY, WORKER_HEARTBEAT_TTL_SECONDS);
+      } catch (cause) {
+        throw new AppError(ErrorCode.ENGINE_UNAVAILABLE, 'Status worker tidak dapat disimpan.', { cause });
+      }
+    },
+    async getWorkerHeartbeats() {
+      try {
+        await secrets.zremrangebyscore(WORKER_HEARTBEATS_KEY, '-inf', Date.now() - WORKER_HEARTBEAT_TTL_SECONDS * 1000);
+        const values = await secrets.zrevrange(WORKER_HEARTBEATS_KEY, 0, MAX_WORKER_HEARTBEAT_INSTANCES - 1, 'WITHSCORES');
+        const records: WorkerHeartbeatRecord[] = [];
+        for (let index = 0; index < values.length; index += 2) {
+          const instanceId = values[index];
+          const timestamp = values[index + 1];
+          if (instanceId !== undefined && timestamp !== undefined) {
+            records.push({ instanceId, timestamp: new Date(Number(timestamp)).toISOString() });
+          }
+        }
+        return records;
+      } catch (cause) {
+        throw new AppError(ErrorCode.ENGINE_UNAVAILABLE, 'Status worker tidak dapat dibaca.', { cause });
+      }
+    },
+    async clearWorkerHeartbeat(instanceId) {
+      try {
+        await secrets.zrem(WORKER_HEARTBEATS_KEY, instanceId);
+      } catch (cause) {
+        throw new AppError(ErrorCode.ENGINE_UNAVAILABLE, 'Status worker tidak dapat dihapus.', { cause });
       }
     },
     async deleteSecret(jobId) {

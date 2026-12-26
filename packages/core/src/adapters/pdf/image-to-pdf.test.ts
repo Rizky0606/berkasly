@@ -101,8 +101,8 @@ describe('image-to-pdf adapter', () => {
   it('rejects unsupported input, oversized pixels, cancellation, and cleans partial output', async () => {
     const inputFiles = await fixture();
     const adapter = createImageToPdfAdapter();
-    await expect(adapter.run(context(inputFiles.workDir, [input(inputFiles.jpegPath, 'image/gif', 'one', 'bad.gif')], imageToPdfOptionsSchema.parse({})))).rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_TYPE });
-    await expect(adapter.run(context(inputFiles.workDir, [input(inputFiles.jpegPath, JPEG_MIME, 'one', 'first.jpg')], imageToPdfOptionsSchema.parse({}), undefined, 1))).rejects.toMatchObject({ code: ErrorCode.IMAGE_TOO_LARGE });
+    await expect(adapter.run(context(inputFiles.workDir, [input(inputFiles.jpegPath, 'image/gif', 'one', 'bad.gif')], imageToPdfOptionsSchema.parse({})))).rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_FORMAT });
+    await expect(adapter.run(context(inputFiles.workDir, [input(inputFiles.jpegPath, JPEG_MIME, 'one', 'first.jpg')], imageToPdfOptionsSchema.parse({}), undefined, 1))).rejects.toMatchObject({ code: ErrorCode.RESOURCE_LIMIT });
     const controller = new AbortController();
     controller.abort();
     await expect(adapter.run(context(inputFiles.workDir, [input(inputFiles.jpegPath, JPEG_MIME, 'one', 'first.jpg')], imageToPdfOptionsSchema.parse({}), controller.signal))).rejects.toMatchObject({ code: ErrorCode.CANCELLED });

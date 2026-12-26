@@ -77,9 +77,8 @@ export default function SettingsPage() {
     const response = await fetch('/api/auth/sessions', { cache: 'no-store' });
     if (!response.ok) return;
     const payload: unknown = await response.json().catch(() => null);
-    if (typeof payload !== 'object' || payload === null || !('sessions' in payload) || !Array.isArray((payload as { sessions: unknown }).sessions)) return;
-    const rows = (payload as { sessions: SessionRow[] }).sessions;
-    setSessions(rows);
+    if (typeof payload !== 'object' || payload === null || !('sessions' in payload) || !Array.isArray(payload.sessions)) return;
+    setSessions(payload.sessions as SessionRow[]);
   }, []);
 
   const load = useCallback((): void => {

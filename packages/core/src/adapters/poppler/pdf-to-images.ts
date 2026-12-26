@@ -19,18 +19,18 @@ const BYTES_PER_PIXEL = 4;
 function error(code: ErrorCode, message?: string): AppError {
   const messages: Partial<Record<ErrorCode, string>> = {
     [ErrorCode.TYPE_MISMATCH]: 'Format file tidak cocok dengan operasi yang dipilih.',
-    [ErrorCode.UNSUPPORTED_TYPE]: 'Operasi atau format file tidak didukung.',
+    [ErrorCode.UNSUPPORTED_FORMAT]: 'Operasi atau format file tidak didukung.',
     [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
     [ErrorCode.PASSWORD_PROTECTED]: 'File terlindungi kata sandi.',
     [ErrorCode.ENGINE_FAILED]: 'Engine gagal memproses file.',
     [ErrorCode.OUTPUT_INVALID]: 'Output hasil proses tidak valid.',
     [ErrorCode.VALIDATION_FAILED]: 'Pilihan render PDF tidak valid.',
-    [ErrorCode.TOO_MANY_PAGES]: 'Jumlah halaman melebihi batas yang diizinkan.'
+    [ErrorCode.RESOURCE_LIMIT]: 'Jumlah halaman melebihi batas yang diizinkan.'
   };
   return new AppError(code, message ?? messages[code] ?? 'Terjadi kesalahan internal.');
 }
 function cancelled(): AppError { return new AppError(ErrorCode.CANCELLED, 'Pekerjaan dibatalkan.'); }
-const PRESERVED_ERROR_CODES: readonly ErrorCode[] = [ErrorCode.ENGINE_UNAVAILABLE, ErrorCode.TIMEOUT, ErrorCode.CANCELLED];
+const PRESERVED_ERROR_CODES: readonly ErrorCode[] = [ErrorCode.ENGINE_UNAVAILABLE, ErrorCode.ENGINE_TIMEOUT, ErrorCode.CANCELLED];
 function preserved(value: unknown): value is AppError {
   return value instanceof AppError && PRESERVED_ERROR_CODES.includes(value.code);
 }
@@ -65,7 +65,7 @@ function createAdapter(executor: PdfCompressExecutor): Adapter<PdfToImagesOption
       if (context.signal.aborted) throw cancelled();
       if (context.inputs.length !== 1) throw error(ErrorCode.TYPE_MISMATCH);
       const input = context.inputs[0];
-      if (input?.mime !== PDF_MIME) throw error(ErrorCode.UNSUPPORTED_TYPE);
+      if (input?.mime !== PDF_MIME) throw error(ErrorCode.UNSUPPORTED_FORMAT);
       let options: PdfToImagesOptions;
       try { options = pdfToImagesOptionsSchema.parse(context.options); } catch { throw error(ErrorCode.VALIDATION_FAILED); }
       const outputPath = join(context.workDir, `${stem(input.originalName)}-images.zip`);
@@ -77,7 +77,7 @@ function createAdapter(executor: PdfCompressExecutor): Adapter<PdfToImagesOption
         const pageResult = await executor('qpdf', ['--show-npages', input.path], opts(context.signal, context.workDir, QPDF_TIMEOUT_MS));
         const pageCount = Number(pageResult.stdout.trim());
         if (pageResult.exitCode !== 0 || !Number.isSafeInteger(pageCount) || pageCount < 1) throw error(ErrorCode.CORRUPT_FILE);
-        if (pageCount > context.limits.maxPdfPages) throw error(ErrorCode.TOO_MANY_PAGES);
+        if (pageCount > context.limits.maxPdfPages) throw error(ErrorCode.RESOURCE_LIMIT);
         let selection = { pages: Array.from({ length: pageCount }, (_, i) => i + 1), count: pageCount };
         if (options.ranges !== undefined) { try { selection = parsePdfPageRanges(options.ranges, pageCount); } catch { throw error(ErrorCode.VALIDATION_FAILED); } }
         // Bound the aggregate raster workload and uncompressed archive size before invoking Poppler.

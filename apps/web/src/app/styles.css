@@ -2868,6 +2868,24 @@ h3 {
   background: var(--accent);
 }
 
+/* ==================== OPERATIONS DASHBOARD ==================== */
+.ops-container { width: min(100%, 76rem); margin: 0 auto; }
+.ops-header { margin-bottom: 1.5rem; }
+.ops-header h1 { margin-bottom: 0.35rem; }
+.ops-header > p:last-child { margin: 0; color: var(--text-muted); }
+.ops-content { display: grid; gap: 1rem; }
+.ops-panel { display: grid; gap: 0.8rem; padding: 1.2rem; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--surface); box-shadow: var(--shadow); }
+.ops-panel h2 { margin: 0; font-size: 1rem; }
+.ops-metrics-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: 0.65rem; margin: 0; }
+.ops-metric { min-width: 0; padding: 0.8rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface-low); }
+.ops-metric dt { color: var(--text-muted); font-size: 0.77rem; }
+.ops-metric dd { margin: 0.25rem 0 0; overflow-wrap: anywhere; font-size: 1.35rem; font-weight: 700; }
+.ops-metric p { margin: 0.25rem 0 0; color: var(--text-muted); font-size: 0.74rem; }
+.ops-updated-note { margin: 0; color: var(--text-muted); font-size: 0.78rem; }
+.ops-stale-notice { margin: 0; padding: 0.75rem 1rem; border: 1px solid var(--warning-border); border-radius: var(--radius-md); background: var(--warning-bg); color: var(--warning-text); font-size: 0.85rem; }
+.ops-state { display: grid; min-height: 12rem; align-content: center; justify-items: center; gap: 0.5rem; padding: 1.5rem; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--surface); text-align: center; }
+.ops-state h2, .ops-state p { margin: 0; }
+.ops-state-error { color: var(--error-text); }
 /* ==================== SETTINGS ==================== */
 .settings-header { margin-bottom: 1.5rem; }
 .settings-stack { display: grid; gap: 1rem; margin-top: 1rem; max-width: 56rem; }
@@ -2962,7 +2980,7 @@ h3 {
     bottom: calc(0.65rem + env(safe-area-inset-bottom, 0px));
     z-index: 50;
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 0.25rem;
     padding: 0.35rem;
     border: 1px solid var(--border-strong);

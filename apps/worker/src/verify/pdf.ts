@@ -22,7 +22,7 @@ function invalidPdf(): AppError {
 function preserveEngineError(error: unknown): boolean {
   return error instanceof AppError
     && (error.code === ErrorCode.ENGINE_UNAVAILABLE
-      || error.code === ErrorCode.TIMEOUT
+      || error.code === ErrorCode.ENGINE_TIMEOUT
       || error.code === ErrorCode.CANCELLED);
 }
 
@@ -69,12 +69,12 @@ export async function verifyPdf(
     const pageCount = Number(pageText);
     if (!Number.isSafeInteger(pageCount) || pageCount < 1) throw invalidPdf();
     if (maxPages !== undefined && pageCount > maxPages) {
-      throw new AppError(ErrorCode.TOO_MANY_PAGES, 'Jumlah halaman output melebihi batas yang diizinkan.');
+      throw new AppError(ErrorCode.RESOURCE_LIMIT, 'Jumlah halaman output melebihi batas yang diizinkan.');
     }
     return { sizeBytes, pageCount };
   } catch (error) {
     if (preserveEngineError(error)) throw error;
-    if (error instanceof AppError && error.code === ErrorCode.TOO_MANY_PAGES) throw error;
+    if (error instanceof AppError && error.code === ErrorCode.RESOURCE_LIMIT) throw error;
     throw invalidPdf();
   }
 }

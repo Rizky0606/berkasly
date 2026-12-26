@@ -10,8 +10,7 @@ const nextConfig: NextConfig = {
   webpack(config) {
     config.resolve.extensionAlias = {
       ...config.resolve.extensionAlias,
-      '.js': ['.ts', '.tsx', '.js'],
-      '.jsx': ['.tsx', '.jsx']
+      '.js': ['.ts', '.tsx', '.js']
     };
     return config;
   }

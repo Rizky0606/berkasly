@@ -53,7 +53,7 @@ export async function reconcileDatabaseJobs(
         where: { id, status: JobStatus.RUNNING, startedAt: { lt: before } },
         data: {
           status: JobStatus.FAILED,
-          errorCode: ErrorCode.TIMEOUT,
+          errorCode: ErrorCode.ENGINE_TIMEOUT,
           errorMessage: TIMEOUT_MESSAGE,
           finishedAt
         }

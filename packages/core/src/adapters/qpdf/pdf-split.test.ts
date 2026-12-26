@@ -115,7 +115,7 @@ describe('QPDF PDF split adapter', () => {
   it('enforces max PDF pages before transformation and cleans partial artifacts', async () => {
     const input = await fixture();
     const executor = qpdfExecutor(4);
-    await expect(createQpdfPdfSplitAdapter(executor).run({ ...input.context, limits: { ...input.context.limits, maxPdfPages: 3 } })).rejects.toMatchObject({ code: ErrorCode.TOO_MANY_PAGES });
+    await expect(createQpdfPdfSplitAdapter(executor).run({ ...input.context, limits: { ...input.context.limits, maxPdfPages: 3 } })).rejects.toMatchObject({ code: ErrorCode.RESOURCE_LIMIT });
     expect(vi.mocked(executor).mock.calls.some(([, args]) => args?.[0] === input.inputPath && args?.[1] === '--pages')).toBe(false);
     await expect(stat(join(input.workDir, 'My report-split.zip'))).rejects.toThrow();
   });
@@ -128,11 +128,11 @@ describe('QPDF PDF split adapter', () => {
       if (command === 'qpdf' && args[0]?.endsWith('.pdf') && args[1] === '--pages') {
         const outputPath = args.at(-1);
         if (outputPath !== undefined) await writeFile(outputPath, Buffer.alloc(2));
-        throw new AppError(ErrorCode.TIMEOUT, 'Engine melebihi batas waktu.');
+        throw new AppError(ErrorCode.ENGINE_TIMEOUT, 'Engine melebihi batas waktu.');
       }
       throw new Error('unexpected qpdf arguments');
     });
-    await expect(createQpdfPdfSplitAdapter(executor).run(input.context)).rejects.toMatchObject({ code: ErrorCode.TIMEOUT });
+    await expect(createQpdfPdfSplitAdapter(executor).run(input.context)).rejects.toMatchObject({ code: ErrorCode.ENGINE_TIMEOUT });
     await expect(stat(join(input.workDir, 'My report-split.zip'))).rejects.toThrow();
     await expect(stat(join(input.workDir, '.split-001.pdf'))).rejects.toThrow();
   });

@@ -1,9 +1,9 @@
 import { inflateRawSync } from 'node:zlib';
 import { lstat, open, type FileHandle } from 'node:fs/promises';
 
-import { AppError, ErrorCode } from '@berkasly/core';
+import { AppError, ErrorCode, MAX_OFFICE_OUTPUT_BYTES } from '@berkasly/core';
+export { MAX_OFFICE_OUTPUT_BYTES };
 
-export const MAX_OFFICE_OUTPUT_BYTES = 100 * 1024 * 1024;
 const MAX_ZIP_ENTRIES = 10_000;
 const MAX_CENTRAL_DIRECTORY_BYTES = 8 * 1024 * 1024;
 const MAX_XML_ENTRY_BYTES = 2 * 1024 * 1024;
@@ -192,11 +192,11 @@ function hasContentType(xml: string, partName: string, contentType: string): boo
 }
 
 /** Verifies a bounded OOXML package structure and returns its regular-file size. */
-export async function verifyOfficeOutput(path: string, mime: string): Promise<OfficePackageMetrics> {
+export async function verifyOfficeOutput(path: string, mime: string, maxBytes = MAX_OFFICE_OUTPUT_BYTES): Promise<OfficePackageMetrics> {
   let handle: FileHandle | undefined;
   try {
     const file = await lstat(path);
-    if (!file.isFile() || file.size <= 0 || file.size > MAX_OFFICE_OUTPUT_BYTES) throw invalidOffice();
+    if (!file.isFile() || file.size <= 0 || file.size > maxBytes) throw invalidOffice();
     if (mime !== DOCX_MIME && mime !== XLSX_MIME) throw invalidOffice();
     handle = await open(path, 'r');
     const { entries, directoryOffset } = await parseDirectory(handle, file.size);

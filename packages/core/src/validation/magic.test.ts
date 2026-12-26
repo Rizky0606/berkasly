@@ -188,12 +188,12 @@ describe('detectMagicBytes', () => {
   it('does not trust a misleading .pdf extension on an executable fixture', () => {
     const executableFixture = Buffer.from('MZ\x90\x00This is an executable, not a PDF.', 'latin1');
 
-    expect(() => inspectFile(executableFixture)).toThrowError(expect.objectContaining({ code: ErrorCode.UNSUPPORTED_TYPE }));
+    expect(() => inspectFile(executableFixture)).toThrowError(expect.objectContaining({ code: ErrorCode.UNSUPPORTED_FORMAT }));
   });
 
   it('rejects empty and invalid UTF-8 files', () => {
     expect(() => detectMagicBytes(Buffer.alloc(0))).toThrowError(expect.objectContaining({ code: ErrorCode.CORRUPT_FILE }));
-    expect(() => detectMagicBytes(Buffer.from([0xc3, 0x28]))).toThrowError(expect.objectContaining({ code: ErrorCode.UNSUPPORTED_TYPE }));
+    expect(() => detectMagicBytes(Buffer.from([0xc3, 0x28]))).toThrowError(expect.objectContaining({ code: ErrorCode.UNSUPPORTED_FORMAT }));
   });
 });
 

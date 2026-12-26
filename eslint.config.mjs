@@ -1,4 +1,6 @@
+import babelParser from '@babel/eslint-parser';
 import eslint from '@eslint/js';
+import reactHooks from 'eslint-plugin-react-hooks';
 
 const runtimeGlobals = {
   AbortController: 'readonly',
@@ -24,8 +26,7 @@ const runtimeGlobals = {
 export default [
   {
     ignores: [
-      '**/*.ts',
-      '**/*.tsx',
+      '**/next-env.d.ts',
       '**/.next/**',
       '**/dist/**',
       '**/coverage/**',
@@ -41,18 +42,44 @@ export default [
     languageOptions: { globals: runtimeGlobals }
   },
   {
-    languageOptions: { globals: runtimeGlobals },
-    // These expressions intentionally remove control bytes from untrusted names before filesystem/archive use.
+    files: ['**/*.{ts,tsx}'],
+    languageOptions: {
+      parser: babelParser,
+      parserOptions: {
+        requireConfigFile: false,
+        babelOptions: {
+          babelrc: false,
+          configFile: false,
+          parserOpts: { plugins: ['typescript', 'jsx'] }
+        }
+      }
+    },
+    rules: {
+      // Core ESLint rules don't model TypeScript's type declarations or JSX references.
+      'no-undef': 'off',
+      'no-unused-vars': 'off'
+    }
+  },
+  {
+    files: ['apps/web/src/**/*.{ts,tsx}'],
+    plugins: { 'react-hooks': reactHooks },
+    rules: {
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'error'
+    }
+  },
+  {
+    // These expressions intentionally reject or remove control bytes from untrusted input.
     files: [
-      'apps/web/src/lib/files/file-stream.js',
-      'apps/web/src/lib/jobs/archive.js',
-      'apps/web/src/lib/upload-stream.js',
-      'packages/core/src/adapters/archive/*.js',
-      'packages/core/src/adapters/ghostscript/*.js',
-      'packages/core/src/adapters/gotenberg/*.js',
-      'packages/core/src/adapters/poppler/*.js',
-      'packages/core/src/adapters/qpdf/*.js',
-      'packages/core/src/adapters/sharp/*.js'
+      'apps/web/src/lib/files/file-stream.{js,ts}',
+      'apps/web/src/lib/jobs/archive.{js,ts}',
+      'apps/web/src/lib/upload-stream.{js,ts}',
+      'apps/worker/src/processor.ts',
+      'apps/worker/src/verify/{image,pdf}.ts',
+      'packages/core/src/adapters/{archive,ghostscript,gotenberg,poppler,qpdf,sharp}/*.{js,ts}',
+      'packages/core/src/adapters/ocrmypdf/pdf-ocr.ts',
+      'packages/core/src/adapters/pdf/{pdf-to-office,pdf-watermark}.ts',
+      'packages/core/src/contracts/operations/{pdf-protect,pdf-watermark}.ts'
     ],
     rules: { 'no-control-regex': 'off' }
   }

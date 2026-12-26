@@ -63,7 +63,7 @@ describe('OCRmyPDF searchable PDF adapter', () => {
       if (command === 'qpdf' && args[0] === '--show-npages') return result('3\n');
       return result();
     });
-    await expect(createPdfOcrAdapter(overLimitExecutor).run(overLimit)).rejects.toMatchObject({ code: ErrorCode.TOO_MANY_PAGES });
+    await expect(createPdfOcrAdapter(overLimitExecutor).run(overLimit)).rejects.toMatchObject({ code: ErrorCode.RESOURCE_LIMIT });
     expect(overLimitExecutor.mock.calls.some(([command]) => command === 'ocrmypdf')).toBe(false);
 
     const encrypted = await fixture();
@@ -77,7 +77,7 @@ describe('OCRmyPDF searchable PDF adapter', () => {
       if (command === 'qpdf' && args[0] === '--show-npages') return result('51\n');
       return result();
     });
-    await expect(createPdfOcrAdapter(fixedCapExecutor).run(fixedCap)).rejects.toMatchObject({ code: ErrorCode.TOO_MANY_PAGES });
+    await expect(createPdfOcrAdapter(fixedCapExecutor).run(fixedCap)).rejects.toMatchObject({ code: ErrorCode.RESOURCE_LIMIT });
     expect(fixedCapExecutor.mock.calls.some(([command]) => command === 'ocrmypdf')).toBe(false);
   });
 

@@ -54,6 +54,7 @@ Aturan: jangan memakai dokumen pribadi/rahasia sebagai fixture.
 
 - Skrip `pnpm test:security` menjalankan test akses, autentikasi, CSRF, upload/magic-byte, file streaming, preview, ZIP, dan storage yang dirujuk di §4. CI menjalankannya sebagai langkah terpisah setelah test normal.
 - Gerbang PR: `lint`, `typecheck`, unit + adapter + integration (yang relevan) hijau, `test:security` hijau, dan job `e2e` (Playwright terhadap stack profile `test`) hijau.
+- `pnpm lint` mencakup JavaScript, TypeScript, dan TSX, serta memeriksa urutan dan dependensi React Hooks pada source web.
 - Target cakupan awal: ≥ 80% baris untuk `packages/core` (validation, adapters, jobs); UI diukur lewat e2e alur utama.
 - Regresi: setiap bug → test (T-03).
 - Update engine/image: jalankan seluruh corpus + bench dan bandingkan dengan baseline (`tools/bench/baseline.json`).

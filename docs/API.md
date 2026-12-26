@@ -7,20 +7,26 @@ Mutasi (POST/PATCH/DELETE) memerlukan header `X-CSRF-Token` (dari `GET /api/auth
 ## Format error (A-01)
 
 ```json
-{ "error": { "code": "FILE_TOO_LARGE", "message": "Ukuran file melebihi batas 100 MB.", "details": { "maxMb": 100 } } }
+{ "error": { "code": "FILE_TOO_LARGE", "message": "Ukuran file melebihi batas yang diizinkan.", "suggestedAction": "Kecilkan file atau bagi menjadi beberapa file sebelum memulai pekerjaan baru.", "retrySafety": "safe", "retrySafetyMessage": "Aman untuk data: pekerjaan tidak mengubah file sumber. Batas ukuran tidak akan berubah; kecilkan file terlebih dahulu." } }
 ```
 
 | HTTP | Kapan |
 |---|---|
-| 400 | `VALIDATION_FAILED`, `TYPE_MISMATCH`, `UNSUPPORTED_TYPE` |
+| 400 | `VALIDATION_FAILED`, `TYPE_MISMATCH`, `UNSUPPORTED_FORMAT`, `UNSUPPORTED_OPERATION`, `CORRUPT_FILE`, `PASSWORD_PROTECTED`, `INVALID_PASSWORD` |
 | 401 | `UNAUTHORIZED` |
 | 403 | `FORBIDDEN` (CSRF gagal) |
 | 404 | `NOT_FOUND` |
-| 409 | status tidak mengizinkan aksi (mis. cancel job yang sudah selesai) |
-| 413 | `FILE_TOO_LARGE`, `TOO_MANY_FILES` |
+| 409 | status tidak mengizinkan aksi (mis. cancel job yang sudah selesai), `SECRET_UNAVAILABLE` |
+| 410 | `STORAGE_MISSING` (file input tersimpan untuk job tidak ada) |
+| 413 | `FILE_TOO_LARGE`, `RESOURCE_LIMIT`, `TOO_MANY_FILES` |
+| 422 | `ENGINE_FAILED`, `OUTPUT_INVALID` |
+| 503 | `ENGINE_UNAVAILABLE` (engine sementara tidak tersedia) |
+| 504 | `ENGINE_TIMEOUT` |
 | 429 | `RATE_LIMITED` (header `Retry-After`) |
 | 507 | `INSUFFICIENT_STORAGE` |
 | 500 | `INTERNAL` (tanpa detail) |
+
+Error API menyertakan `suggestedAction`, `retrySafety` (`safe`, `not_safe`, atau `conditional`), dan `retrySafetyMessage` untuk kode kegagalan, selain `code` dan `message`. `retrySafety` menilai keamanan data dari mengulang operasi dengan input yang sama: pekerjaan memproses salinan dan tidak mengubah file sumber. Nilai `safe` tidak berarti pengulangan akan memperbaiki kegagalan deterministik; ikuti `suggestedAction` untuk memperbaiki input atau opsi terlebih dahulu. Ini bukan kebijakan percobaan ulang infrastruktur otomatis dan bukan penentu izin endpoint ulang manual.
 
 ## Auth
 
@@ -96,9 +102,13 @@ type JobDto = {
   id: string; operation: string; status: 'QUEUED'|'RUNNING'|'COMPLETED'|'FAILED'|'CANCELLED';
   stage: string | null; options: unknown;
   inputs: FileDto[]; outputs: FileDto[]; previews: FileDto[];
-  warnings: { code: string; message: string; details?: unknown }[];
+  warnings: ({ code: string; message: string; details?: unknown }
+    | { code: 'FILE_FAILED'; message: string; details?: unknown; suggestedAction?: string; retrySafety?: 'safe'|'not_safe'|'conditional'; retrySafetyMessage?: string })[];
   metrics?: { inputBytes?: number; outputBytes?: number; reductionPercent?: number; durationMs?: number; attempts?: number; finalBytes?: number; strategy?: string };
-  error?: { code: string; message: string };
+  error?: {
+    code: string; message: string; suggestedAction: string;
+    retrySafety: 'safe'|'not_safe'|'conditional'; retrySafetyMessage: string;
+  };
   queuedAt: string; startedAt?: string; finishedAt?: string;
 }
 ```
@@ -107,6 +117,8 @@ type JobDto = {
 ### `GET /api/jobs?status=&limit=20&cursor=` → `{ "jobs": [JobDto], "nextCursor": string | null }`
 ### `POST /api/jobs/:id/cancel` → `200 JobDto` (hanya `QUEUED|RUNNING`)
 ### `POST /api/jobs/:id/retry` → `201 JobDto` baru (hanya `FAILED|CANCELLED`, input masih ada)
+
+Kelayakan retry manual tetap ditentukan oleh status job dan aturan operasi (misalnya job `pdf.protect`/`pdf.unlock` harus dibuat ulang dengan password). Field `retrySafety` hanya nasihat keamanan data untuk pengulangan input yang sama; ia tidak mengubah aturan endpoint. Warning `FILE_FAILED` untuk kegagalan per file menyertakan `suggestedAction`, `retrySafety`, dan `retrySafetyMessage` opsional; pesan dilokalkan berdasarkan kode error ternormalisasi, sedangkan konteks nama file yang disanitasi disimpan dalam `details.fileName`. Error historis saat dibaca melalui JobDto/SSE dinormalisasi memakai kode dan pesan aman yang dilokalkan; teks `errorMessage` tersimpan tidak dipercaya atau ditampilkan, dan kode historis yang tidak dikenal menjadi `INTERNAL` tanpa backfill database.
 ### `GET /api/jobs/:id/archive` → stream ZIP berisi semua output (nama unik)
 ### `GET /api/jobs/:id/events` (SSE) → `text/event-stream`
 Progress Langsung (M4-06). Event `job` berisi `JobDto` penuh setiap kali berubah, `end` saat status terminal (`COMPLETED|FAILED|CANCELLED`) atau job tidak ada (`{ "status": "GONE" }`), plus heartbeat `: ping` tiap 15 detik. Stream menutup sendiri saat job selesai atau klien memutus (`request.signal`). Klien UI memakai `EventSource` dan beralih ke polling biasa bila koneksi gagal.
@@ -125,6 +137,9 @@ Pemeriksaan ringan proses hidup tanpa dependency downstream.
 
 ### `GET /api/health/deep` (memerlukan sesi) → `200|503 DeepHealthReport`
 Memeriksa PostgreSQL, Redis/BullMQ, dan ruang disk pada `DATA_DIR`. Respons `503` bila salah satu pemeriksaan gagal; detail hanya berupa status, latency, error class aman, dan angka ruang disk. Gotenberg diperiksa oleh healthcheck worker, bukan endpoint deep web. Upload baru mengembalikan `507 INSUFFICIENT_STORAGE` bila ruang bebas di bawah `MIN_FREE_DISK_MB`.
+
+### `GET /api/ops/dashboard` (memerlukan sesi) → `200 OperationalDashboard`
+Dashboard operasional mengambil jumlah antrean aktual BullMQ, hitungan job `RUNNING` dan job `FAILED` dalam 24 jam milik sesi saat ini, ruang disk volume data, liveness proses worker, serta durasi rata-rata/p95 job sukses 30 hari terakhir. Kedua hitungan waktu menggunakan rentang inklusif sejak batas bawah dan eksklusif sebelum waktu permintaan (`[since, now)`). Agregasi durasi dibatasi maksimal 500 job terbaru dan memakai `metrics.durationMs` atau selisih `finishedAt - startedAt`; tanpa sampel valid, nilainya `null`. Setiap proses worker menerbitkan heartbeat Redis tiap 20 detik dengan ID acak per proses. ID punya TTL 24 jam, entri yang lebih tua dari TTL dibersihkan, heartbeat dianggap baru sampai 90 detik, dan shutdown normal menghapus hanya ID milik proses tersebut. Liveness hanya membuktikan proses masih menerbitkan heartbeat; ini bukan pemeriksaan kesiapan atau kemampuan mengonsumsi antrean. Status `unavailable` berarti tidak ada timestamp yang valid.
 
 ## Contoh opsi per operasi (ringkas)
 

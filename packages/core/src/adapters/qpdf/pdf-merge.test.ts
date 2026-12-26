@@ -112,7 +112,7 @@ describe('QPDF PDF merge adapter', () => {
     const executor = qpdfExecutor([300, 250]);
     const context = { ...input.context, inputs: input.context.inputs.slice(0, 2), limits: { ...input.context.limits, maxPdfPages: 500 } };
 
-    await expect(createQpdfPdfMergeAdapter(executor).run(context)).rejects.toMatchObject({ code: ErrorCode.TOO_MANY_PAGES });
+    await expect(createQpdfPdfMergeAdapter(executor).run(context)).rejects.toMatchObject({ code: ErrorCode.RESOURCE_LIMIT });
     expect(vi.mocked(executor).mock.calls.some(([command, args]) => command === 'qpdf' && args?.[0] === '--empty')).toBe(false);
     await expect(stat(join(input.workDir, 'merged.pdf'))).rejects.toThrow();
   });
@@ -171,13 +171,13 @@ describe('QPDF PDF merge adapter', () => {
       if (command === 'qpdf' && args[0] === '--empty') {
         const outputPath = args.at(-1);
         if (outputPath !== undefined) await writeFile(outputPath, Buffer.alloc(2));
-        throw new AppError(ErrorCode.TIMEOUT, 'Engine melebihi batas waktu.');
+        throw new AppError(ErrorCode.ENGINE_TIMEOUT, 'Engine melebihi batas waktu.');
       }
       throw new Error('unexpected command');
     });
     const context = { ...input.context, inputs: input.context.inputs.slice(0, 2) };
 
-    await expect(createQpdfPdfMergeAdapter(executor).run(context)).rejects.toMatchObject({ code: ErrorCode.TIMEOUT });
+    await expect(createQpdfPdfMergeAdapter(executor).run(context)).rejects.toMatchObject({ code: ErrorCode.ENGINE_TIMEOUT });
     await expect(stat(join(input.workDir, 'merged.pdf'))).rejects.toThrow();
   });
 });

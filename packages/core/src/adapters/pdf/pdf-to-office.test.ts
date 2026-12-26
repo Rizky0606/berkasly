@@ -107,13 +107,34 @@ describe('PDF-to-Office adapters', () => {
       if (args[0] === '--show-npages') return result('51\n');
       throw new Error('conversion must not run');
     });
-    await expect(createPdfToXlsxAdapter(executor).run(context(item.workDir, item.inputPath))).rejects.toMatchObject({ code: ErrorCode.TOO_MANY_PAGES });
+    await expect(createPdfToXlsxAdapter(executor).run(context(item.workDir, item.inputPath))).rejects.toMatchObject({ code: ErrorCode.RESOURCE_LIMIT });
     expect(executor).toHaveBeenCalledTimes(2);
+  });
+
+  it('uses the configured Office runtime budget for conversion subprocesses', async () => {
+    const item = await fixture();
+    const configuredTimeoutMs = 37_000;
+    const executor = vi.fn(async (command: string, args: readonly string[] = [], _options?: SafeExecOptions): Promise<SafeExecResult> => {
+      if (command === 'qpdf' && args[0] === '--check') return result();
+      if (command === 'qpdf' && args[0] === '--show-npages') return result('1\n');
+      if (command === 'python3' && args[0] === '-c') return result('{"ruledTableCount":1}');
+      if (command === 'docx-from-pdf') {
+        await writeFile(args[2] as string, 'office-output');
+        return result();
+      }
+      throw new Error(`unexpected command: ${command}`);
+    });
+    const adapterContext = context(item.workDir, item.inputPath);
+    adapterContext.limits.maxPdfToOfficeRuntimeMs = configuredTimeoutMs;
+
+    await createPdfToDocxAdapter(executor).run(adapterContext);
+    const conversion = executor.mock.calls.find(([command]) => command === 'docx-from-pdf');
+    expect(conversion?.[2]?.timeoutMs).toBe(configuredTimeoutMs);
   });
 
   it('preserves executor cancellation and timeout errors', async () => {
     const item = await fixture();
-    for (const code of [ErrorCode.CANCELLED, ErrorCode.TIMEOUT]) {
+    for (const code of [ErrorCode.CANCELLED, ErrorCode.ENGINE_TIMEOUT]) {
       const executor = vi.fn(async () => { throw new AppError(code, 'stopped'); });
       await expect(createPdfToDocxAdapter(executor).run(context(item.workDir, item.inputPath))).rejects.toMatchObject({ code });
     }

@@ -14,12 +14,12 @@ describe('AdapterRegistry', () => {
     expect(registry.resolve('noop.copy', input)).toBe(noopCopyAdapter);
   });
 
-  it('rejects unsupported operations and ambiguous registrations', () => {
+  it('distinguishes unsupported operations from unsupported input formats', () => {
     const registry = new AdapterRegistry();
     registry.register(noopCopyAdapter);
 
-    expect(() => registry.resolve('missing', input)).toThrowError(new AppError(ErrorCode.UNSUPPORTED_TYPE, 'Operasi atau format file tidak didukung.'));
+    expect(() => registry.resolve('missing', input)).toThrowError(new AppError(ErrorCode.UNSUPPORTED_OPERATION, 'Operasi ini tidak tersedia.'));
     expect(() => registry.register(noopCopyAdapter)).toThrowError(new AppError(ErrorCode.CONFLICT, 'Adapter sudah terdaftar.'));
-    expect(() => registry.resolve('noop.copy', [])).toThrowError(new AppError(ErrorCode.UNSUPPORTED_TYPE, 'Operasi atau format file tidak didukung.'));
+    expect(() => registry.resolve('noop.copy', [])).toThrowError(new AppError(ErrorCode.UNSUPPORTED_FORMAT, 'Format file ini tidak didukung untuk operasi tersebut.'));
   });
 });

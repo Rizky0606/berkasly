@@ -129,10 +129,67 @@ describe('job service', () => {
     }));
   });
 
+  it('localizes historical job errors and ignores arbitrary stored messages', async () => {
+    const db = database();
+    const record = {
+      ...job(JobStatus.FAILED),
+      errorCode: 'TIMEOUT',
+      errorMessage: 'raw engine stderr /private/path/secret.txt'
+    };
+    db.job.findFirst.mockResolvedValue(record as never);
+
+    const dto = await getOwnerJob(db as never, OWNER, JOB_ID);
+    expect(dto.error).toMatchObject({
+      code: ErrorCode.ENGINE_TIMEOUT,
+      message: 'Proses melewati batas waktu dan dihentikan.',
+      retrySafety: 'safe',
+      suggestedAction: expect.any(String),
+      retrySafetyMessage: expect.any(String)
+    });
+    expect(dto.error?.message).not.toContain('secret.txt');
+  });
+
+  it('normalizes historical per-file warning codes to localized guidance and sanitizes the filename', async () => {
+    const db = database();
+    const record = {
+      ...job(JobStatus.COMPLETED),
+      warnings: [{
+        code: 'FILE_FAILED',
+        message: 'unsafe/path: CORRUPT_FILE',
+        details: { fileId: INPUT_ID, fileName: '../unsafe/path.pdf', errorCode: 'CORRUPT_FILE' }
+      }]
+    };
+    db.job.findFirst.mockResolvedValue(record as never);
+
+    const dto = await getOwnerJob(db as never, OWNER, JOB_ID);
+    expect(dto.warnings).toEqual([{
+      code: 'FILE_FAILED',
+      message: 'File tidak dapat dibaca. Pastikan file tidak rusak.',
+      suggestedAction: 'Periksa file atau unggah salinan baru sebelum membuat pekerjaan lain.',
+      retrySafety: 'safe',
+      retrySafetyMessage: 'Aman untuk data: pekerjaan tidak mengubah file sumber. Kerusakan file yang sama dapat kembali menggagalkan proses; periksa atau unggah ulang file terlebih dahulu.',
+      details: { fileId: INPUT_ID, fileName: 'path.pdf', errorCode: 'CORRUPT_FILE' }
+    }]);
+  });
+
+  it('falls back unknown historical codes and missing messages to safe internal guidance', async () => {
+    const db = database();
+    const record = {
+      ...job(JobStatus.FAILED),
+      errorCode: 'FUTURE_PRIVATE_CODE',
+      errorMessage: 'untrusted historical message'
+    };
+    db.job.findFirst.mockResolvedValue(record as never);
+
+    const dto = await getOwnerJob(db as never, OWNER, JOB_ID);
+    expect(dto.error).toMatchObject({ code: ErrorCode.INTERNAL, message: 'Terjadi kesalahan internal.' });
+    expect(dto.error?.message).not.toContain('untrusted historical message');
+  });
+
   it('rejects noop.copy in production and rejects unowned input files', async () => {
     const db = database();
     await expect(createOwnerJob(config('production'), db as never, OWNER, validInput, queueBroker())).rejects.toMatchObject({
-      code: ErrorCode.UNSUPPORTED_TYPE
+      code: ErrorCode.UNSUPPORTED_OPERATION
     });
     db.storedFile.findMany.mockResolvedValue([]);
     await expect(createOwnerJob(config(), db as never, OWNER, validInput, queueBroker())).rejects.toMatchObject({

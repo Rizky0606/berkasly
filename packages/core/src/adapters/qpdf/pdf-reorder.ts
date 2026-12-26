@@ -14,13 +14,13 @@ const MAX_ENGINE_OUTPUT_BYTES = 64 * 1024;
 function error(code: ErrorCode): AppError {
   const messages: Partial<Record<ErrorCode, string>> = {
     [ErrorCode.TYPE_MISMATCH]: 'Jumlah atau format file tidak cocok dengan operasi yang dipilih.',
-    [ErrorCode.UNSUPPORTED_TYPE]: 'Operasi atau format file tidak didukung.',
+    [ErrorCode.UNSUPPORTED_FORMAT]: 'Operasi atau format file tidak didukung.',
     [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
     [ErrorCode.PASSWORD_PROTECTED]: 'File terlindungi kata sandi.',
     [ErrorCode.ENGINE_FAILED]: 'Engine gagal memproses file.',
     [ErrorCode.OUTPUT_INVALID]: 'Output hasil proses tidak valid.',
     [ErrorCode.VALIDATION_FAILED]: 'Urutan halaman PDF tidak valid.',
-    [ErrorCode.TOO_MANY_PAGES]: 'Jumlah halaman melebihi batas yang diizinkan.'
+    [ErrorCode.RESOURCE_LIMIT]: 'Jumlah halaman melebihi batas yang diizinkan.'
   };
   return new AppError(code, messages[code] ?? 'Terjadi kesalahan internal.');
 }
@@ -35,7 +35,7 @@ function isPasswordMessage(value: unknown): boolean {
 
 function isPreservedError(value: unknown): value is AppError {
   return value instanceof AppError
-    && (value.code === ErrorCode.ENGINE_UNAVAILABLE || value.code === ErrorCode.TIMEOUT || value.code === ErrorCode.CANCELLED);
+    && (value.code === ErrorCode.ENGINE_UNAVAILABLE || value.code === ErrorCode.ENGINE_TIMEOUT || value.code === ErrorCode.CANCELLED);
 }
 
 function executionOptions(signal: AbortSignal, cwd: string): SafeExecOptions {
@@ -161,7 +161,7 @@ function createAdapter(executor: PdfCompressExecutor): Adapter<PdfReorderOptions
       if (context.inputs.length !== 1) throw error(ErrorCode.TYPE_MISMATCH);
       const input = context.inputs[0];
       if (input === undefined) throw error(ErrorCode.TYPE_MISMATCH);
-      if (input.mime !== PDF_MIME) throw error(ErrorCode.UNSUPPORTED_TYPE);
+      if (input.mime !== PDF_MIME) throw error(ErrorCode.UNSUPPORTED_FORMAT);
 
       let options: PdfReorderOptions;
       try {
@@ -179,7 +179,7 @@ function createAdapter(executor: PdfCompressExecutor): Adapter<PdfReorderOptions
         await context.progress('validating', 'Memvalidasi PDF.');
         await inputSize(input);
         const pageCount = await readInputPages(input, executor, context);
-        if (pageCount > context.limits.maxPdfPages) throw error(ErrorCode.TOO_MANY_PAGES);
+        if (pageCount > context.limits.maxPdfPages) throw error(ErrorCode.RESOURCE_LIMIT);
         if (!isPageSelection(options.pages, pageCount)) throw error(ErrorCode.VALIDATION_FAILED);
         const rotations = rotationArguments(options.pages);
         if (context.signal.aborted) throw cancelled();

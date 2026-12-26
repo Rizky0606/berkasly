@@ -25,6 +25,7 @@ import { messages } from '../../messages/id';
 
 type FileDto = { id: string; pinned: boolean; expiresAt: string | null; name: string };
 type Job = { id: string; operation: string; status: string; queuedAt: string; inputs: FileDto[]; outputs: FileDto[]; previews: FileDto[] };
+type JobsPage = { jobs: Job[]; nextCursor: string | null };
 const operations = Object.keys(messages.history.operations) as Array<keyof typeof messages.history.operations>;
 
 const STATUS_FILTER_OPTIONS = [
@@ -121,7 +122,7 @@ export default function HistoryPage() {
     try {
       const response = await fetch(`/api/jobs?${query.toString()}`);
       if (!response.ok) throw new Error('request failed');
-      const result = await response.json() as { jobs: Job[]; nextCursor: string | null };
+      const result = await response.json() as JobsPage;
       setJobs((previous) => next ? [...previous, ...result.jobs] : result.jobs);
       setCursor(result.nextCursor);
       setSelected([]);

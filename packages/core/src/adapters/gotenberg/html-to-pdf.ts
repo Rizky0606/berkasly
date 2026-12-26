@@ -19,7 +19,7 @@ export interface GotenbergHtmlToPdfOptions {
 
 function safeError(code: ErrorCode): AppError {
   const message = code === ErrorCode.CANCELLED ? 'Pekerjaan dibatalkan.'
-    : code === ErrorCode.TIMEOUT ? 'Pemrosesan melewati batas waktu.'
+    : code === ErrorCode.ENGINE_TIMEOUT ? 'Pemrosesan melewati batas waktu.'
       : code === ErrorCode.ENGINE_UNAVAILABLE ? 'Engine pemrosesan tidak tersedia.'
         : code === ErrorCode.CORRUPT_FILE ? 'File rusak atau tidak dapat dibaca.'
           : code === ErrorCode.TYPE_MISMATCH ? 'Format file tidak cocok dengan operasi yang dipilih.'
@@ -68,7 +68,7 @@ export function createGotenbergHtmlToPdfAdapter(
         });
         if (!response.ok) {
           response.body?.cancel();
-          throw safeError(response.status === 408 ? ErrorCode.TIMEOUT
+          throw safeError(response.status === 408 ? ErrorCode.ENGINE_TIMEOUT
             : response.status === 429 || response.status === 502 || response.status === 503 || response.status === 504
               ? ErrorCode.ENGINE_UNAVAILABLE
               : response.status === 400 || response.status === 422 ? ErrorCode.CORRUPT_FILE : ErrorCode.ENGINE_FAILED);
@@ -76,7 +76,7 @@ export function createGotenbergHtmlToPdfAdapter(
         bytes = new Uint8Array(await response.arrayBuffer());
       } catch (error) {
         if (context.signal.aborted) throw safeError(ErrorCode.CANCELLED);
-        if (controller.signal.aborted) throw safeError(ErrorCode.TIMEOUT);
+        if (controller.signal.aborted) throw safeError(ErrorCode.ENGINE_TIMEOUT);
         if (error instanceof AppError) throw error;
         throw safeError(error instanceof TypeError ? ErrorCode.ENGINE_UNAVAILABLE : ErrorCode.ENGINE_FAILED);
       } finally {

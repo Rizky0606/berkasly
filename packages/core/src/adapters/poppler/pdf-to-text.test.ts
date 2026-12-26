@@ -87,7 +87,7 @@ describe('Poppler PDF-to-TXT adapter', () => {
     const limited = await fixture();
     limited.context.limits.maxPdfPages = 1;
     const pageExecutor = vi.fn(async (command: string) => command === 'qpdf' ? result('2\n') : result());
-    await expect(adapter(pageExecutor).run(limited.context)).rejects.toMatchObject({ code: ErrorCode.TOO_MANY_PAGES });
+    await expect(adapter(pageExecutor).run(limited.context)).rejects.toMatchObject({ code: ErrorCode.RESOURCE_LIMIT });
 
     const oversized = await fixture();
     oversized.context.limits.maxUploadBytes = 9;

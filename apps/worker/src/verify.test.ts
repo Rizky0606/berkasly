@@ -293,6 +293,14 @@ describe('PDF verifier and thumbnail', () => {
       .rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
   });
 
+  it('rejects Office output above a caller-provided budget before ZIP parsing', async () => {
+    const item = await fixture();
+    const path = join(item.workDir, 'budget.docx');
+    await writeFile(path, docxFixture());
+    await expect(verifyOutput(image(path, DOCX_MIME), item.workDir, { maxOfficeOutputBytes: 1 }))
+      .rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
+  });
+
   it('verifies image metadata, dimensions, and format through Sharp', async () => {
     const item = await imageFixture();
     const verified = await verifyOutput(image(item.path, 'image/png'), item.workDir);
@@ -427,7 +435,7 @@ describe('PDF verifier and thumbnail', () => {
       exitCode: 0,
       signal: null
     }));
-    await expect(verifyPdf(item.path, executor, undefined, 2)).rejects.toMatchObject({ code: ErrorCode.TOO_MANY_PAGES });
+    await expect(verifyPdf(item.path, executor, undefined, 2)).rejects.toMatchObject({ code: ErrorCode.RESOURCE_LIMIT });
   });
 
   it('maps qpdf validation failure to OUTPUT_INVALID', async () => {

@@ -210,7 +210,7 @@ export const svgToRasterAdapter: Adapter<SvgToRasterOptions> = {
   async run(context: AdapterContext<SvgToRasterOptions>): Promise<AdapterResult> {
     if (context.signal.aborted) throw new AppError(ErrorCode.CANCELLED, 'Pekerjaan dibatalkan.');
     const input = context.inputs[0];
-    if (input === undefined || input.mime !== SVG_MIME) throw invalidSvg(ErrorCode.UNSUPPORTED_TYPE);
+    if (input === undefined || input.mime !== SVG_MIME) throw invalidSvg(ErrorCode.UNSUPPORTED_FORMAT);
     if (input.sizeBytes > MAX_SVG_INPUT_BYTES) throw invalidSvg(ErrorCode.FILE_TOO_LARGE);
     const source = await readBoundedSvg(input.path);
     const safeSvg = sanitizeSvg(source, context.limits.maxImagePixels);

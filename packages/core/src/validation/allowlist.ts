@@ -81,7 +81,7 @@ export const OPERATION_ALLOWLIST: Readonly<Record<OperationId, readonly FileType
 };
 
 function operationNotSupported(): AppError {
-  return new AppError(ErrorCode.UNSUPPORTED_TYPE, 'Operasi atau format file tidak didukung.');
+  return new AppError(ErrorCode.UNSUPPORTED_FORMAT, 'Operasi atau format file tidak didukung.');
 }
 
 export function allowedFileTypes(operation: OperationId): readonly FileType[] {

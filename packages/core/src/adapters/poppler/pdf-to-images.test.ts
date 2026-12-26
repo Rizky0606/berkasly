@@ -63,7 +63,7 @@ describe('Poppler PDF to images adapter', () => {
     const executor: PdfCompressExecutor = vi.fn(async (command) => command === 'qpdf' ? result('2\n') : result());
     await expect(createPopplerPdfToImagesAdapter(executor).run(invalid.context)).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });
     const limited = await fixture({ format: 'png', dpi: 300 }); limited.context.limits.maxPdfPages = 1;
-    await expect(createPopplerPdfToImagesAdapter(executor).run(limited.context)).rejects.toMatchObject({ code: ErrorCode.TOO_MANY_PAGES });
+    await expect(createPopplerPdfToImagesAdapter(executor).run(limited.context)).rejects.toMatchObject({ code: ErrorCode.RESOURCE_LIMIT });
   });
 
   it('removes partial output and rejects bad image signatures', async () => {

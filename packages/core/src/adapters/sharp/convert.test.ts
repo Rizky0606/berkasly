@@ -128,7 +128,7 @@ describe('sharp image conversion adapter', () => {
     await expect(disabled.run(context(input.workDir, avifInput, 'image/avif', { format: 'webp' })))
       .rejects.toMatchObject({ code: ErrorCode.TYPE_MISMATCH });
     await expect(disabled.run(context(input.workDir, input.inputPath, PNG_MIME, { format: 'avif' })))
-      .rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_TYPE });
+      .rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_FORMAT });
     const adapter = createSharpImageConvertAdapter(undefined, { avifEnabled: true });
     expect(adapter.canHandle([{ mime: 'image/avif', sizeBytes: bytes.byteLength }])).toBe(true);
     const result = await adapter.run(context(input.workDir, avifInput, 'image/avif', { format: 'avif' }, undefined, 1_000_000, 'input.avif'));
@@ -151,7 +151,7 @@ describe('sharp image conversion adapter', () => {
     const inputPath = join(root, 'animasi.gif');
     await writeFile(inputPath, await readFile(new URL('../../../../../tests/fixtures/image-animated.gif', import.meta.url)));
     await expect(createSharpImageConvertAdapter().run(context(workDir, inputPath, 'image/gif', { format: 'webp' })))
-      .rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_TYPE });
+      .rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_FORMAT });
     expect((await readFile(inputPath)).subarray(0, 6).toString('ascii')).toBe('GIF89a');
   });
 
@@ -159,9 +159,9 @@ describe('sharp image conversion adapter', () => {
     const input = await fixture();
     const adapter = createSharpImageConvertAdapter();
     await expect(adapter.run(context(input.workDir, input.inputPath, 'image/gif', { format: 'webp' })))
-      .rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_TYPE });
+      .rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_FORMAT });
     await expect(adapter.run(context(input.workDir, input.inputPath, PNG_MIME, { format: 'webp' }, undefined, 1)))
-      .rejects.toMatchObject({ code: ErrorCode.IMAGE_TOO_LARGE });
+      .rejects.toMatchObject({ code: ErrorCode.RESOURCE_LIMIT });
   });
 
   it('honors cancellation before processing', async () => {
@@ -210,7 +210,7 @@ describe('sharp image conversion adapter', () => {
     const input = await fixture();
     const executor = vi.fn<ImageConvertExecutor>();
     await expect(createSharpImageConvertAdapter(executor).run(context(input.workDir, input.inputPath, 'image/heif', { format: 'png' })))
-      .rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_TYPE });
+      .rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_FORMAT });
     expect(executor).not.toHaveBeenCalled();
   });
 
@@ -218,7 +218,7 @@ describe('sharp image conversion adapter', () => {
     [ErrorCode.ENGINE_UNAVAILABLE, 'missing engine'],
     [ErrorCode.ENGINE_FAILED, 'failed engine'],
     [ErrorCode.CANCELLED, 'cancelled engine'],
-    [ErrorCode.TIMEOUT, 'timed out engine']
+    [ErrorCode.ENGINE_TIMEOUT, 'timed out engine']
   ] as const)('maps %s from heif-convert and cleans temporary files', async (code, label) => {
     const root = await mkdtemp(join(tmpdir(), 'berkasly-heic-error-'));
     roots.push(root);

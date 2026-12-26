@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { FileDto } from '../../lib/files/service.js';
 import { messages } from '../../messages/id.js';
 import OfficeComparison, { type OfficeComparisonProps } from './OfficeComparison.js';
+import { JobFailureGuidance, JobWarning } from './JobWorkspace.js';
 import { BACKOFF_POLL_DELAY_MS, INITIAL_POLL_DELAY_MS, isTerminal, pollDelay } from './job-state.js';
 
 vi.mock('./PdfViewer.js', async () => {
@@ -61,6 +62,46 @@ describe('JobWorkspace polling helpers', () => {
     expect(messages.job.operation('pdf.unlock')).toBe(`Operasi: ${messages.history.operations['pdf.unlock']}`);
     expect(messages.errors.INVALID_PASSWORD).toBe('Password PDF salah atau tidak dapat digunakan.');
     expect(messages.errors.SECRET_UNAVAILABLE).toBe('Password tidak tersedia. Buat pekerjaan baru dan masukkan password kembali.');
+  });
+
+  it('renders localized action and data-safety guidance separately from manual retry eligibility', () => {
+    const markup = renderToStaticMarkup(createElement(JobFailureGuidance, {
+      error: {
+        code: 'ENGINE_FAILED',
+        message: 'Pemrosesan gagal.',
+        suggestedAction: 'Periksa file dan opsi sebelum mencoba pekerjaan baru.',
+        retrySafety: 'conditional',
+        retrySafetyMessage: 'Mengulang tidak mengubah file sumber; penyebab deterministik mungkin tetap ada.'
+      }
+    }));
+
+    expect(markup).toContain('Periksa file dan opsi sebelum mencoba pekerjaan baru.');
+    expect(markup).toContain('conditional');
+    expect(markup).toContain('Mengulang tidak mengubah file sumber; penyebab deterministik mungkin tetap ada.');
+    expect(markup).toContain(messages.job.manualRetryHint);
+  });
+
+  it('renders actionable guidance for per-file failures while preserving ordinary warnings', () => {
+    const fileFailure = renderToStaticMarkup(createElement(JobWarning, {
+      warning: {
+        code: 'FILE_FAILED',
+        message: 'File rusak atau tidak dapat dibaca.',
+        suggestedAction: 'Periksa file atau unggah salinan baru sebelum membuat pekerjaan lain.',
+        retrySafety: 'safe',
+        retrySafetyMessage: 'Mengulang tidak mengubah file sumber.',
+        details: { fileName: 'scan.pdf' }
+      }
+    }));
+    expect(fileFailure).toContain('File: scan.pdf');
+    expect(fileFailure).toContain('<strong>File rusak atau tidak dapat dibaca.</strong>');
+    expect(fileFailure).toContain('Periksa file atau unggah salinan baru sebelum membuat pekerjaan lain.');
+    expect(fileFailure).toContain('safe');
+    expect(fileFailure).toContain('Mengulang tidak mengubah file sumber.');
+
+    const ordinary = renderToStaticMarkup(createElement(JobWarning, {
+      warning: { code: 'FIDELITY_MAY_DIFFER', message: 'Tata letak hasil mungkin berbeda.' }
+    }));
+    expect(ordinary).toBe('<strong>Tata letak hasil mungkin berbeda.</strong>');
   });
 
   it('recognizes terminal statuses so polling can stop', () => {

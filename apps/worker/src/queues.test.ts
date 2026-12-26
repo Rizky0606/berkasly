@@ -64,7 +64,7 @@ describe('database queue reconciliation', () => {
       where: expect.objectContaining({ id: 'running-id', status: JobStatus.RUNNING }),
       data: expect.objectContaining({
         status: JobStatus.FAILED,
-        errorCode: ErrorCode.TIMEOUT,
+        errorCode: ErrorCode.ENGINE_TIMEOUT,
         errorMessage: 'Job melewati batas waktu pemrosesan.',
         finishedAt: now
       })

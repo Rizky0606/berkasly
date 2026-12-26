@@ -63,6 +63,7 @@ export interface VerifyOutputOptions {
   signal?: AbortSignal;
   maxPdfPages?: number;
   maxImagePixels?: number;
+  maxOfficeOutputBytes?: number;
   maxImageEdge?: number;
   passwordFile?: string;
 }
@@ -117,7 +118,7 @@ export async function verifyOutput(
     }
     if (output.mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
       || output.mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
-      const office = await verifyOfficeOutput(filePath, output.mime);
+      const office = await verifyOfficeOutput(filePath, output.mime, options.maxOfficeOutputBytes);
       return {
         output,
         sizeBytes: office.sizeBytes,

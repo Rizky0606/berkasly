@@ -15,10 +15,10 @@ const PAGE_MARGIN_FRACTION = 0.05;
 function error(code: ErrorCode): AppError {
   const messages: Partial<Record<ErrorCode, string>> = {
     [ErrorCode.TYPE_MISMATCH]: 'Format file tidak cocok dengan operasi yang dipilih.',
-    [ErrorCode.UNSUPPORTED_TYPE]: 'Operasi atau format file tidak didukung.',
+    [ErrorCode.UNSUPPORTED_FORMAT]: 'Operasi atau format file tidak didukung.',
     [ErrorCode.CORRUPT_FILE]: 'File PDF rusak atau tidak dapat dibaca.',
     [ErrorCode.PASSWORD_PROTECTED]: 'File PDF terlindungi kata sandi.',
-    [ErrorCode.TOO_MANY_PAGES]: 'Jumlah halaman melebihi batas yang diizinkan.',
+    [ErrorCode.RESOURCE_LIMIT]: 'Jumlah halaman melebihi batas yang diizinkan.',
     [ErrorCode.FILE_TOO_LARGE]: 'Ukuran file melebihi batas yang diizinkan.',
     [ErrorCode.ENGINE_FAILED]: 'Engine gagal memproses file.',
     [ErrorCode.OUTPUT_INVALID]: 'Output hasil proses tidak valid.',
@@ -98,7 +98,7 @@ export function createPdfWatermarkAdapter(): Adapter<PdfWatermarkOptions> {
       if (context.signal.aborted) throw error(ErrorCode.CANCELLED);
       const input = context.inputs[0];
       if (input === undefined) throw error(ErrorCode.TYPE_MISMATCH);
-      if (input.mime !== PDF_MIME) throw error(ErrorCode.UNSUPPORTED_TYPE);
+      if (input.mime !== PDF_MIME) throw error(ErrorCode.UNSUPPORTED_FORMAT);
       const options = watermarkOptions(context);
       const outputPath = join(context.workDir, `${randomUUID()}.pdf`);
       let outputCreated = false;
@@ -123,7 +123,7 @@ export function createPdfWatermarkAdapter(): Adapter<PdfWatermarkOptions> {
         if (context.signal.aborted) throw error(ErrorCode.CANCELLED);
         const pageCount = document.getPageCount();
         if (pageCount < 1) throw inputFileError(ErrorCode.CORRUPT_FILE, input);
-        if (pageCount > context.limits.maxPdfPages) throw error(ErrorCode.TOO_MANY_PAGES);
+        if (pageCount > context.limits.maxPdfPages) throw error(ErrorCode.RESOURCE_LIMIT);
         let pages: number[];
         try {
           pages = options.ranges === 'all'

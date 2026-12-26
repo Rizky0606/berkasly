@@ -42,10 +42,10 @@ function cancelled(): AppError {
 
 function safeError(code: ErrorCode): AppError {
   const messages: Partial<Record<ErrorCode, string>> = {
-    [ErrorCode.UNSUPPORTED_TYPE]: 'Operasi atau format file tidak didukung.',
+    [ErrorCode.UNSUPPORTED_FORMAT]: 'Operasi atau format file tidak didukung.',
     [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
     [ErrorCode.TYPE_MISMATCH]: 'Format file tidak cocok dengan operasi yang dipilih.',
-    [ErrorCode.IMAGE_TOO_LARGE]: 'Dimensi gambar melebihi batas yang diizinkan.',
+    [ErrorCode.RESOURCE_LIMIT]: 'Dimensi gambar melebihi batas yang diizinkan.',
     [ErrorCode.OUTPUT_INVALID]: 'Output hasil proses tidak valid.',
     [ErrorCode.ENGINE_FAILED]: 'Engine gagal memproses file.'
   };
@@ -53,7 +53,7 @@ function safeError(code: ErrorCode): AppError {
 }
 
 function inputTypeError(input: AdapterInputFile): AppError {
-  return input.mime === GIF_MIME ? safeError(ErrorCode.UNSUPPORTED_TYPE) : safeError(ErrorCode.TYPE_MISMATCH);
+  return input.mime === GIF_MIME ? safeError(ErrorCode.UNSUPPORTED_FORMAT) : safeError(ErrorCode.TYPE_MISMATCH);
 }
 
 function outputName(originalName: string, format: ImageConvertOptions['format']): string {
@@ -101,7 +101,7 @@ export interface SharpImageConvertCapabilities {
 function mapSharpError(code: ErrorCode, error: unknown): AppError {
   if (error instanceof AppError) return error;
   if (error instanceof Error && /pixel limit|too many pixels/iu.test(error.message)) {
-    return safeError(ErrorCode.IMAGE_TOO_LARGE);
+    return safeError(ErrorCode.RESOURCE_LIMIT);
   }
   return safeError(code);
 }
@@ -123,7 +123,7 @@ function createImageConvertAdapter(executor: ImageConvertExecutor, capabilities:
       const options = imageConvertOptionsSchema.parse(context.options);
       if (input.mime === GIF_MIME || (input.mime === HEIF_MIME && options.format === 'png')
         || (options.format === 'avif' && capabilities.avifEnabled !== true)) {
-        throw safeError(ErrorCode.UNSUPPORTED_TYPE);
+        throw safeError(ErrorCode.UNSUPPORTED_FORMAT);
       }
       await context.progress('processing', 'Mengonversi gambar.');
 
@@ -158,7 +158,7 @@ function createImageConvertAdapter(executor: ImageConvertExecutor, capabilities:
         } catch (error) {
           throw mapSharpError(input.mime === HEIF_MIME ? ErrorCode.OUTPUT_INVALID : ErrorCode.CORRUPT_FILE, error);
         }
-        if (isGif(sourceMetadata.format, input.mime)) throw safeError(ErrorCode.UNSUPPORTED_TYPE);
+        if (isGif(sourceMetadata.format, input.mime)) throw safeError(ErrorCode.UNSUPPORTED_FORMAT);
         if (input.mime === AVIF_MIME
           ? sourceMetadata.format !== 'heif'
           : input.mime !== HEIF_MIME && sourceMetadata.format !== expectedInputFormat(input.mime)) {
@@ -167,7 +167,7 @@ function createImageConvertAdapter(executor: ImageConvertExecutor, capabilities:
         const sourceWidth = sourceMetadata.width;
         const sourceHeight = sourceMetadata.height;
         if (!hasValidDimensions(sourceWidth, sourceHeight)) throw safeError(ErrorCode.CORRUPT_FILE);
-        if (sourceWidth * sourceHeight > context.limits.maxImagePixels) throw safeError(ErrorCode.IMAGE_TOO_LARGE);
+        if (sourceWidth * sourceHeight > context.limits.maxImagePixels) throw safeError(ErrorCode.RESOURCE_LIMIT);
         if (context.signal.aborted) throw cancelled();
 
         const flattened = options.format === 'jpeg' && input.mime === PNG_MIME && sourceMetadata.hasAlpha === true;

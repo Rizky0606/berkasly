@@ -16,13 +16,13 @@ const MAX_INPUTS = 10;
 function genericError(code: ErrorCode): AppError {
   const messages: Partial<Record<ErrorCode, string>> = {
     [ErrorCode.TYPE_MISMATCH]: 'Jumlah atau format file tidak cocok dengan operasi yang dipilih.',
-    [ErrorCode.UNSUPPORTED_TYPE]: 'Operasi atau format file tidak didukung.',
+    [ErrorCode.UNSUPPORTED_FORMAT]: 'Operasi atau format file tidak didukung.',
     [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
     [ErrorCode.PASSWORD_PROTECTED]: 'File terlindungi kata sandi.',
     [ErrorCode.ENGINE_FAILED]: 'Engine gagal memproses file.',
     [ErrorCode.OUTPUT_INVALID]: 'Output hasil proses tidak valid.',
     [ErrorCode.TOO_MANY_FILES]: 'Jumlah file melebihi batas yang diizinkan.',
-    [ErrorCode.TOO_MANY_PAGES]: 'Jumlah halaman melebihi batas yang diizinkan.'
+    [ErrorCode.RESOURCE_LIMIT]: 'Jumlah halaman melebihi batas yang diizinkan.'
   };
   return new AppError(code, messages[code] ?? 'Terjadi kesalahan internal.');
 }
@@ -37,7 +37,7 @@ function isPasswordMessage(value: unknown): boolean {
 
 function isPreservedError(value: unknown): value is AppError {
   return value instanceof AppError
-    && (value.code === ErrorCode.ENGINE_UNAVAILABLE || value.code === ErrorCode.TIMEOUT || value.code === ErrorCode.CANCELLED);
+    && (value.code === ErrorCode.ENGINE_UNAVAILABLE || value.code === ErrorCode.ENGINE_TIMEOUT || value.code === ErrorCode.CANCELLED);
 }
 
 function executionOptions(signal: AbortSignal, cwd: string): SafeExecOptions {
@@ -147,7 +147,7 @@ function createAdapter(executor: PdfCompressExecutor): Adapter<PdfMergeOptions> 
       if (context.signal.aborted) throw cancelled();
       if (context.inputs.length < MIN_INPUTS) throw genericError(ErrorCode.TYPE_MISMATCH);
       if (context.inputs.length > MAX_INPUTS) throw genericError(ErrorCode.TOO_MANY_FILES);
-      if (context.inputs.some((input) => input.mime !== PDF_MIME)) throw genericError(ErrorCode.UNSUPPORTED_TYPE);
+      if (context.inputs.some((input) => input.mime !== PDF_MIME)) throw genericError(ErrorCode.UNSUPPORTED_FORMAT);
       pdfMergeOptionsSchema.parse(context.options);
 
       const outputPath = join(context.workDir, 'merged.pdf');
@@ -164,7 +164,7 @@ function createAdapter(executor: PdfCompressExecutor): Adapter<PdfMergeOptions> 
           inputPages.push(await readInputPages(input, executor, context.signal, context.workDir));
         }
         const pageCount = inputPages.reduce((total, pages) => total + pages, 0);
-        if (pageCount > context.limits.maxPdfPages) throw genericError(ErrorCode.TOO_MANY_PAGES);
+        if (pageCount > context.limits.maxPdfPages) throw genericError(ErrorCode.RESOURCE_LIMIT);
         if (context.signal.aborted) throw cancelled();
 
         await context.progress('processing', 'Menggabungkan PDF.');

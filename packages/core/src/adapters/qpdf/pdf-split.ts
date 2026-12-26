@@ -16,13 +16,13 @@ type PageRange = readonly [number, number];
 function error(code: ErrorCode, message?: string, details?: Record<string, unknown>): AppError {
   const messages: Partial<Record<ErrorCode, string>> = {
     [ErrorCode.TYPE_MISMATCH]: 'Format file tidak cocok dengan operasi yang dipilih.',
-    [ErrorCode.UNSUPPORTED_TYPE]: 'Operasi atau format file tidak didukung.',
+    [ErrorCode.UNSUPPORTED_FORMAT]: 'Operasi atau format file tidak didukung.',
     [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
     [ErrorCode.PASSWORD_PROTECTED]: 'File terlindungi kata sandi.',
     [ErrorCode.ENGINE_FAILED]: 'Engine gagal memproses file.',
     [ErrorCode.OUTPUT_INVALID]: 'Output hasil proses tidak valid.',
     [ErrorCode.VALIDATION_FAILED]: 'Rentang halaman tidak valid.',
-    [ErrorCode.TOO_MANY_PAGES]: 'Jumlah halaman melebihi batas yang diizinkan.',
+    [ErrorCode.RESOURCE_LIMIT]: 'Jumlah halaman melebihi batas yang diizinkan.',
     [ErrorCode.TOO_MANY_FILES]: 'Jumlah hasil melebihi batas yang diizinkan.'
   };
   return new AppError(code, message ?? messages[code] ?? 'Terjadi kesalahan internal.', { details });
@@ -38,7 +38,7 @@ function isPasswordMessage(value: unknown): boolean {
 
 function isPreservedError(value: unknown): value is AppError {
   return value instanceof AppError
-    && (value.code === ErrorCode.ENGINE_UNAVAILABLE || value.code === ErrorCode.TIMEOUT || value.code === ErrorCode.CANCELLED);
+    && (value.code === ErrorCode.ENGINE_UNAVAILABLE || value.code === ErrorCode.ENGINE_TIMEOUT || value.code === ErrorCode.CANCELLED);
 }
 
 function safeStem(originalName: string): string {
@@ -206,7 +206,7 @@ function createAdapter(executor: PdfCompressExecutor): Adapter<PdfSplitOptions> 
     async run(context: AdapterContext<PdfSplitOptions>): Promise<AdapterResult> {
       if (context.signal.aborted) throw cancelled();
       if (context.inputs.length !== 1) throw error(ErrorCode.TYPE_MISMATCH);
-      if (context.inputs[0]?.mime !== PDF_MIME) throw error(ErrorCode.UNSUPPORTED_TYPE);
+      if (context.inputs[0]?.mime !== PDF_MIME) throw error(ErrorCode.UNSUPPORTED_FORMAT);
       let options: PdfSplitOptions;
       try {
         options = pdfSplitOptionsSchema.parse(context.options);
@@ -223,7 +223,7 @@ function createAdapter(executor: PdfCompressExecutor): Adapter<PdfSplitOptions> 
         await mkdir(context.workDir, { recursive: true });
         await context.progress('validating', 'Memvalidasi PDF dan rentang halaman.');
         const pageCount = await inputPageCount(input, executor, context);
-        if (pageCount > context.limits.maxPdfPages) throw error(ErrorCode.TOO_MANY_PAGES);
+        if (pageCount > context.limits.maxPdfPages) throw error(ErrorCode.RESOURCE_LIMIT);
         if (context.signal.aborted) throw cancelled();
         const ranges = buildRanges(options, pageCount);
         if (ranges.length === 0) throw error(ErrorCode.VALIDATION_FAILED);

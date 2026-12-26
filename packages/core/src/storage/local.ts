@@ -101,12 +101,12 @@ export class LocalStorageDriver implements StorageDriver {
       fileStat = await stat(filePath);
     } catch (error) {
       if (isMissing(error)) {
-        throw new AppError(ErrorCode.NOT_FOUND, 'File tidak ditemukan.');
+        throw new AppError(ErrorCode.STORAGE_MISSING, 'File sumber tidak tersedia di penyimpanan.');
       }
       throw storageError('File tidak dapat dibaca.', error);
     }
     if (!fileStat.isFile()) {
-      throw new AppError(ErrorCode.NOT_FOUND, 'File tidak ditemukan.');
+      throw new AppError(ErrorCode.STORAGE_MISSING, 'File sumber tidak tersedia di penyimpanan.');
     }
     if (range === undefined) {
       return createReadStream(filePath);
@@ -120,19 +120,34 @@ export class LocalStorageDriver implements StorageDriver {
 
   public async copyToLocal(sourceKey: string, destinationPath: string): Promise<void> {
     const sourcePath = await this.resolveStoragePath(sourceKey, false);
+    let sourceStat: Stats;
     try {
-      const sourceStat = await stat(sourcePath);
-      if (!sourceStat.isFile()) {
-        throw new AppError(ErrorCode.NOT_FOUND, 'File tidak ditemukan.');
+      sourceStat = await stat(sourcePath);
+    } catch (error) {
+      if (isMissing(error)) {
+        throw new AppError(ErrorCode.STORAGE_MISSING, 'File sumber tidak tersedia di penyimpanan.');
       }
+      throw storageError('File tidak dapat disalin.', error);
+    }
+    if (!sourceStat.isFile()) {
+      throw new AppError(ErrorCode.STORAGE_MISSING, 'File sumber tidak tersedia di penyimpanan.');
+    }
+    try {
       await mkdir(dirname(destinationPath), { recursive: true, mode: 0o700 });
       await copyFile(sourcePath, destinationPath);
     } catch (error) {
-      if (error instanceof AppError) {
-        throw error;
-      }
       if (isMissing(error)) {
-        throw new AppError(ErrorCode.NOT_FOUND, 'File tidak ditemukan.');
+        try {
+          const currentSourceStat = await stat(sourcePath);
+          if (!currentSourceStat.isFile()) {
+            throw new AppError(ErrorCode.STORAGE_MISSING, 'File sumber tidak tersedia di penyimpanan.');
+          }
+        } catch (sourceError) {
+          if (isMissing(sourceError)) {
+            throw new AppError(ErrorCode.STORAGE_MISSING, 'File sumber tidak tersedia di penyimpanan.');
+          }
+          if (sourceError instanceof AppError) throw sourceError;
+        }
       }
       throw storageError('File tidak dapat disalin.', error);
     }

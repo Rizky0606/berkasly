@@ -75,13 +75,13 @@ export function isPreviewMime(mime: string): boolean {
 
 export function assertPreviewMime(mime: string): void {
   if (!isPreviewMime(mime)) {
-    throw new AppError(ErrorCode.UNSUPPORTED_TYPE, 'Format file ini tidak dapat ditampilkan sebagai preview.');
+    throw new AppError(ErrorCode.UNSUPPORTED_FORMAT, 'Format file ini tidak dapat ditampilkan sebagai preview.');
   }
 }
 
 export function assertNotSvgMime(mime: string): void {
   if (mime.toLowerCase() === 'image/svg+xml') {
-    throw new AppError(ErrorCode.UNSUPPORTED_TYPE, 'File SVG tidak dapat diunduh atau ditampilkan langsung.');
+    throw new AppError(ErrorCode.UNSUPPORTED_FORMAT, 'File SVG tidak dapat diunduh atau ditampilkan langsung.');
   }
 }
 

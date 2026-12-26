@@ -37,9 +37,9 @@ type NormalizedImage = {
 function safeError(code: ErrorCode): AppError {
   const messages: Partial<Record<ErrorCode, string>> = {
     [ErrorCode.TYPE_MISMATCH]: 'Format file tidak cocok dengan operasi yang dipilih.',
-    [ErrorCode.UNSUPPORTED_TYPE]: 'Operasi atau format file tidak didukung.',
+    [ErrorCode.UNSUPPORTED_FORMAT]: 'Operasi atau format file tidak didukung.',
     [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
-    [ErrorCode.IMAGE_TOO_LARGE]: 'Dimensi gambar melebihi batas yang diizinkan.',
+    [ErrorCode.RESOURCE_LIMIT]: 'Dimensi gambar melebihi batas yang diizinkan.',
     [ErrorCode.OUTPUT_INVALID]: 'Output hasil proses tidak valid.',
     [ErrorCode.VALIDATION_FAILED]: 'Opsi ukuran halaman atau margin tidak valid.'
   };
@@ -58,7 +58,7 @@ function hasValidDimensions(width: number | undefined, height: number | undefine
 function mapSharpError(code: ErrorCode, error: unknown): AppError {
   if (error instanceof AppError) return error;
   if (error instanceof Error && /pixel limit|too many pixels/iu.test(error.message)) {
-    return safeError(ErrorCode.IMAGE_TOO_LARGE);
+    return safeError(ErrorCode.RESOURCE_LIMIT);
   }
   return safeError(code);
 }
@@ -92,7 +92,7 @@ async function normalizeImage(
     throw safeError(ErrorCode.TYPE_MISMATCH);
   }
   if (metadata.width * (metadata.height as number) > context.limits.maxImagePixels) {
-    throw safeError(ErrorCode.IMAGE_TOO_LARGE);
+    throw safeError(ErrorCode.RESOURCE_LIMIT);
   }
 
   try {
@@ -110,7 +110,7 @@ async function normalizeImage(
       throw safeError(ErrorCode.OUTPUT_INVALID);
     }
     if (outputMetadata.width * (outputMetadata.height as number) > context.limits.maxImagePixels) {
-      throw safeError(ErrorCode.IMAGE_TOO_LARGE);
+      throw safeError(ErrorCode.RESOURCE_LIMIT);
     }
     return {
       bytes,
@@ -166,7 +166,7 @@ export const imageToPdfAdapter: Adapter<ImageToPdfOptions> = {
       throw new AppError(ErrorCode.TOO_MANY_FILES, 'Jumlah file melebihi batas yang diizinkan.');
     }
     if (context.inputs.some((input) => !SUPPORTED_INPUT_MIMES.has(input.mime))) {
-      throw safeError(ErrorCode.UNSUPPORTED_TYPE);
+      throw safeError(ErrorCode.UNSUPPORTED_FORMAT);
     }
 
     const destination = outputPath(context);

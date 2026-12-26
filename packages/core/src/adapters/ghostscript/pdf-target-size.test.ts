@@ -139,12 +139,12 @@ describe('Ghostscript PDF target-size adapter', () => {
       if (command === 'gs') {
         const outputArg = args.find((arg: string) => arg.startsWith('-sOutputFile='));
         if (outputArg !== undefined) await writeFile(outputArg.slice('-sOutputFile='.length), Buffer.alloc(500));
-        throw new AppError(ErrorCode.TIMEOUT, 'Engine melebihi batas waktu.');
+        throw new AppError(ErrorCode.ENGINE_TIMEOUT, 'Engine melebihi batas waktu.');
       }
       throw new Error(`unexpected command: ${command}`);
     });
     await expect(createGhostscriptPdfTargetSizeAdapter(executor).run(fixtureData.context))
-      .rejects.toMatchObject({ code: ErrorCode.TIMEOUT });
+      .rejects.toMatchObject({ code: ErrorCode.ENGINE_TIMEOUT });
     expect(await readdir(fixtureData.context.workDir)).toEqual([]);
   });
 

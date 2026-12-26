@@ -36,19 +36,20 @@ function cancelled(): AppError {
 function safeError(code: ErrorCode): AppError {
   const messages: Record<ErrorCode, string> = {
     [ErrorCode.CANCELLED]: 'Pekerjaan dibatalkan.',
-    [ErrorCode.TIMEOUT]: 'Pemrosesan melewati batas waktu.',
+    [ErrorCode.ENGINE_TIMEOUT]: 'Pemrosesan melewati batas waktu.',
     [ErrorCode.ENGINE_UNAVAILABLE]: 'Engine pemrosesan tidak tersedia.',
     [ErrorCode.ENGINE_FAILED]: 'Engine gagal memproses file.',
     [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
     [ErrorCode.PASSWORD_PROTECTED]: 'File terlindungi kata sandi.',
     [ErrorCode.INVALID_PASSWORD]: 'Kata sandi PDF tidak benar.',
     [ErrorCode.SECRET_UNAVAILABLE]: 'Kata sandi tidak tersedia untuk job ini.',
-    [ErrorCode.UNSUPPORTED_TYPE]: 'Operasi atau format file tidak didukung.',
+    [ErrorCode.UNSUPPORTED_FORMAT]: 'Operasi atau format file tidak didukung.',
     [ErrorCode.TYPE_MISMATCH]: 'Format file tidak cocok dengan operasi yang dipilih.',
     [ErrorCode.FILE_TOO_LARGE]: 'Ukuran file melebihi batas yang diizinkan.',
     [ErrorCode.TOO_MANY_FILES]: 'Jumlah file melebihi batas yang diizinkan.',
-    [ErrorCode.TOO_MANY_PAGES]: 'Jumlah halaman melebihi batas yang diizinkan.',
-    [ErrorCode.IMAGE_TOO_LARGE]: 'Dimensi gambar melebihi batas yang diizinkan.',
+    [ErrorCode.UNSUPPORTED_OPERATION]: 'Operasi ini tidak tersedia.',
+    [ErrorCode.STORAGE_MISSING]: 'File sumber tidak tersedia di penyimpanan.',
+    [ErrorCode.RESOURCE_LIMIT]: 'Batas sumber daya proses terlampaui.',
     [ErrorCode.OUTPUT_INVALID]: 'Output hasil proses tidak valid.',
     [ErrorCode.NOT_FOUND]: 'File atau job tidak ditemukan.',
     [ErrorCode.CONFLICT]: 'Status job berubah dan tidak dapat diproses.',
@@ -92,7 +93,7 @@ function endpoint(baseUrl: string): string {
 }
 
 function statusError(status: number): AppError {
-  if (status === 408) return safeError(ErrorCode.TIMEOUT);
+  if (status === 408) return safeError(ErrorCode.ENGINE_TIMEOUT);
   if (status === 429 || status === 502 || status === 503 || status === 504) return safeError(ErrorCode.ENGINE_UNAVAILABLE);
   if (status === 400 || status === 422) return safeError(ErrorCode.CORRUPT_FILE);
   return safeError(ErrorCode.ENGINE_FAILED);
@@ -138,7 +139,7 @@ async function requestConversion(
     } catch (error) {
       if (context.signal.aborted) throw cancelled();
       if (requestController.signal.aborted) {
-        lastError = safeError(ErrorCode.TIMEOUT);
+        lastError = safeError(ErrorCode.ENGINE_TIMEOUT);
       } else if (error instanceof AppError) {
         lastError = error;
       } else if (retryableNetworkError(error)) {
@@ -147,7 +148,7 @@ async function requestConversion(
         throw safeError(ErrorCode.ENGINE_FAILED);
       }
       context.logger.warn({ jobId: context.jobId, attempt, errorCode: lastError.code }, 'Gotenberg conversion request failed');
-      if (attempt === MAX_ATTEMPTS || (!retryableNetworkError(error) && lastError.code !== ErrorCode.ENGINE_UNAVAILABLE && lastError.code !== ErrorCode.TIMEOUT)) {
+      if (attempt === MAX_ATTEMPTS || (!retryableNetworkError(error) && lastError.code !== ErrorCode.ENGINE_UNAVAILABLE && lastError.code !== ErrorCode.ENGINE_TIMEOUT)) {
         throw lastError;
       }
     } finally {

@@ -132,11 +132,11 @@ describe('sharp image compression adapter', () => {
 
     const gif = await fixture('image-animated.gif', 'image/gif');
     await expect(createSharpImageCompressAdapter().run(await context(gif, { format: 'webp', pngMode: 'lossless' })))
-      .rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_TYPE });
+      .rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_FORMAT });
 
     const png = await fixture('image-transparent.png', PNG_MIME);
     await expect(createSharpImageCompressAdapter().run(await context(png, { format: 'png', pngMode: 'lossless' }, undefined, 1)))
-      .rejects.toMatchObject({ code: ErrorCode.IMAGE_TOO_LARGE });
+      .rejects.toMatchObject({ code: ErrorCode.RESOURCE_LIMIT });
 
     const controller = new AbortController();
     controller.abort();

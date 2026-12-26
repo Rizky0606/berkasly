@@ -14,14 +14,17 @@ export class AdapterRegistry {
   public resolve(operation: string, inputs: Pick<AdapterInputFile, 'mime' | 'sizeBytes'>[]): Adapter {
     const candidates = this.adapters.filter((candidate) => candidate.operation === operation && candidate.canHandle(inputs));
     if (candidates.length === 0) {
-      throw new AppError(ErrorCode.UNSUPPORTED_TYPE, 'Operasi atau format file tidak didukung.');
+      const operationExists = this.adapters.some((adapter) => adapter.operation === operation);
+      throw operationExists
+        ? new AppError(ErrorCode.UNSUPPORTED_FORMAT, 'Format file ini tidak didukung untuk operasi tersebut.')
+        : new AppError(ErrorCode.UNSUPPORTED_OPERATION, 'Operasi ini tidak tersedia.');
     }
     if (candidates.length > 1) {
       throw new AppError(ErrorCode.CONFLICT, 'Konfigurasi adapter tidak jelas.');
     }
     const adapter = candidates.at(0);
     if (adapter === undefined) {
-      throw new AppError(ErrorCode.UNSUPPORTED_TYPE, 'Operasi atau format file tidak didukung.');
+      throw new AppError(ErrorCode.UNSUPPORTED_OPERATION, 'Operasi ini tidak tersedia.');
     }
     return adapter;
   }

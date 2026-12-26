@@ -10,6 +10,7 @@ import {
   AppError,
   archiveZipExtractAdapter,
   createLogger,
+  ERROR_MESSAGES,
   ErrorCode,
   LocalStorageDriver,
   MAX_MAGIC_SCAN_BYTES,
@@ -777,7 +778,7 @@ describe('processJob', () => {
 
   it.each([
     { pageCount: 1, invalidPdf: true, error: ErrorCode.OUTPUT_INVALID },
-    { pageCount: 51, invalidPdf: false, error: ErrorCode.TOO_MANY_PAGES }
+    { pageCount: 51, invalidPdf: false, error: ErrorCode.RESOURCE_LIMIT }
   ])('rolls back PDF→DOCX when its preview fails with $error', async ({ pageCount, invalidPdf, error }) => {
     const pdf = await validPdfBytes();
     const fixture = await makeFixture(makeAdapter(async (context) => {
@@ -819,7 +820,7 @@ describe('processJob', () => {
     fixture.state.job.options = { format: 'webp' };
     try {
       await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'image.convert' }, fixture.dependencies))
-        .rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_TYPE });
+        .rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED_FORMAT });
       expect(fixture.state.job.status).toBe(JobStatus.FAILED);
       expect(fixture.state.outputs).toHaveLength(0);
       expect(await isPresent(fixture.workDir)).toBe(false);
@@ -894,15 +895,21 @@ describe('processJob', () => {
       return { outputs: [{ path: outputPath, mime: input.mime, suggestedName: `copy-${input.originalName}`, role: 'OUTPUT' }], warnings: [] };
     });
     const fixture = await makeBatchFixture(adapter, [{ originalName: 'second.txt' }]);
+    const firstInput = (fixture.state.job.inputs as Array<{ file: { originalName: string } }>)[0];
+    if (firstInput !== undefined) firstInput.file.originalName = '../private/fixture.txt';
     try {
       await processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'noop.copy' }, fixture.dependencies);
       expect(fixture.state.job.status).toBe(JobStatus.COMPLETED);
       expect(fixture.state.outputs.filter((output) => output.role === FileRole.OUTPUT)).toHaveLength(1);
       expect(fixture.state.job.warnings).toEqual([{
         code: 'FILE_FAILED',
-        message: 'fixture.txt: CORRUPT_FILE',
+        message: 'File tidak dapat dibaca. Pastikan file tidak rusak.',
+        suggestedAction: 'Periksa file atau unggah salinan baru sebelum membuat pekerjaan lain.',
+        retrySafety: 'safe',
+        retrySafetyMessage: 'Aman untuk data: pekerjaan tidak mengubah file sumber. Kerusakan file yang sama dapat kembali menggagalkan proses; periksa atau unggah ulang file terlebih dahulu.',
         details: { fileId: String((fixture.state.job.inputs as Array<{ file: { id: string } }>)[0]?.file.id), fileName: 'fixture.txt', errorCode: 'CORRUPT_FILE' }
       }]);
+      expect(JSON.stringify(fixture.state.job.warnings)).not.toContain('raw path');
       expect(calls).toBe(2);
     } finally {
       await fixture.cleanup();
@@ -925,12 +932,13 @@ describe('processJob', () => {
   });
 
   it('rejects a zero-byte input, marks the job failed, and removes the work directory', async () => {
-    const fixture = await makeFixture(noopCopyAdapter, { fixtureBytes: Buffer.alloc(0) });
+    const fixture = await makeFixture(noopCopyAdapter, { fixtureBytes: Buffer.alloc(0), originalName: '../fixture.txt' });
     try {
       await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'noop.copy' }, fixture.dependencies))
         .rejects.toMatchObject({ code: ErrorCode.CORRUPT_FILE });
       expect(fixture.state.job.status).toBe(JobStatus.FAILED);
-      expect(fixture.state.job.errorMessage).toBe('fixture.txt: File rusak atau tidak dapat dibaca.');
+      expect(fixture.state.job.errorMessage).toBe(`fixture.txt: ${ERROR_MESSAGES[ErrorCode.CORRUPT_FILE]}`);
+      expect(fixture.state.job.errorMessage).not.toContain('../');
       expect(fixture.state.outputs).toHaveLength(0);
       expect(await isPresent(fixture.workDir)).toBe(false);
     } finally {
@@ -965,7 +973,7 @@ describe('processJob', () => {
       await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'noop.copy' }, fixture.dependencies))
         .rejects.toMatchObject({ code: ErrorCode.ENGINE_FAILED });
       expect(fixture.state.job.status).toBe(JobStatus.FAILED);
-      expect(fixture.state.job.errorMessage).toBe('Engine gagal memproses file.');
+      expect(fixture.state.job.errorMessage).toBe(ERROR_MESSAGES[ErrorCode.ENGINE_FAILED]);
       expect(String(fixture.state.job.errorMessage)).not.toContain('secret');
       expect(await isPresent(fixture.workDir)).toBe(false);
     } finally {
@@ -1038,11 +1046,11 @@ describe('processJob', () => {
     const fixture = await makeFixture(adapter, { timeoutImageSeconds: 0.01 });
     try {
       await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'noop.copy' }, fixture.dependencies))
-        .rejects.toMatchObject({ code: ErrorCode.TIMEOUT });
+        .rejects.toMatchObject({ code: ErrorCode.ENGINE_TIMEOUT });
       expect(aborted).toBe(true);
       expect(fixture.state.job.status).toBe(JobStatus.FAILED);
-      expect(fixture.state.job.errorCode).toBe(ErrorCode.TIMEOUT);
-      expect(fixture.state.job.errorMessage).toBe('Pemrosesan melewati batas waktu.');
+      expect(fixture.state.job.errorCode).toBe(ErrorCode.ENGINE_TIMEOUT);
+      expect(fixture.state.job.errorMessage).toBe(ERROR_MESSAGES[ErrorCode.ENGINE_TIMEOUT]);
       expect(await isPresent(fixture.workDir)).toBe(false);
     } finally {
       await fixture.cleanup();
@@ -1210,7 +1218,7 @@ describe('processJob', () => {
       await expect(processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation: 'doc.to_pdf' }, fixture.dependencies))
         .rejects.toMatchObject({ code: ErrorCode.OUTPUT_INVALID });
       expect(fixture.state.job.status).toBe(JobStatus.FAILED);
-      expect(fixture.state.job.errorMessage).toBe('Output hasil proses tidak valid.');
+      expect(fixture.state.job.errorMessage).toBe(ERROR_MESSAGES[ErrorCode.OUTPUT_INVALID]);
       expect(await isPresent(fixture.workDir)).toBe(false);
     } finally {
       await fixture.cleanup();
@@ -1427,10 +1435,10 @@ describe('processJob', () => {
 
   it.each([
     { operation: 'pdf.watermark', limit: 100, pageCount: 51, status: JobStatus.COMPLETED, errorCode: null },
-    { operation: 'pdf.watermark', limit: 100, pageCount: 101, status: JobStatus.FAILED, errorCode: ErrorCode.TOO_MANY_PAGES },
+    { operation: 'pdf.watermark', limit: 100, pageCount: 101, status: JobStatus.FAILED, errorCode: ErrorCode.RESOURCE_LIMIT },
     { operation: 'pdf.ocr', limit: 100, pageCount: 50, status: JobStatus.COMPLETED, errorCode: null },
-    { operation: 'pdf.ocr', limit: 100, pageCount: 51, status: JobStatus.FAILED, errorCode: ErrorCode.TOO_MANY_PAGES },
-    { operation: 'pdf.ocr', limit: 20, pageCount: 21, status: JobStatus.FAILED, errorCode: ErrorCode.TOO_MANY_PAGES }
+    { operation: 'pdf.ocr', limit: 100, pageCount: 51, status: JobStatus.FAILED, errorCode: ErrorCode.RESOURCE_LIMIT },
+    { operation: 'pdf.ocr', limit: 20, pageCount: 21, status: JobStatus.FAILED, errorCode: ErrorCode.RESOURCE_LIMIT }
   ] as const)('verifies $operation output with $pageCount pages (configured limit $limit)', async ({ operation, limit, pageCount, status, errorCode }) => {
     const pdf = await validPdfBytes();
     const adapter = makeAdapter(async (context) => {
@@ -1448,9 +1456,9 @@ describe('processJob', () => {
     try {
       const processing = processJob({ jobId: fixture.jobId, userId: String(fixture.state.job.userId), operation }, fixture.dependencies);
       if (status === JobStatus.COMPLETED) await processing;
-      else await expect(processing).rejects.toMatchObject({ code: ErrorCode.TOO_MANY_PAGES });
+      else await expect(processing).rejects.toMatchObject({ code: ErrorCode.RESOURCE_LIMIT });
       expect(fixture.state.job.status).toBe(status);
-      expect(fixture.state.job.errorCode ?? null).toBe(errorCode);
+      expect(fixture.state.job.errorCode ?? null).toBe(errorCode ?? null);
       if (status === JobStatus.COMPLETED) {
         expect(fixture.state.outputs.find((output) => output.role === FileRole.OUTPUT)).toMatchObject({ mime: 'application/pdf', pageCount });
         expect(fixture.state.outputs.filter((output) => output.role === FileRole.PREVIEW)).toHaveLength(1);

@@ -184,7 +184,7 @@ describe('sharp image metadata stripping adapter', () => {
       .rejects.toMatchObject({ code: ErrorCode.CORRUPT_FILE });
     await writeFile(input.inputPath, await readFile(EXIF_FIXTURE));
     await expect(adapter.run(context(input.workDir, input.inputPath, 'image/jpeg', undefined, 1)))
-      .rejects.toMatchObject({ code: ErrorCode.IMAGE_TOO_LARGE });
+      .rejects.toMatchObject({ code: ErrorCode.RESOURCE_LIMIT });
     const controller = new AbortController();
     controller.abort();
     await expect(adapter.run(context(input.workDir, input.inputPath, 'image/jpeg', controller.signal)))

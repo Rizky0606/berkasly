@@ -1,30 +1,6 @@
-import type { ErrorCode } from '@berkasly/core';
+import { ERROR_MESSAGES } from '@berkasly/core';
 
-const errorMessages: Record<ErrorCode, string> = {
-  UNSUPPORTED_TYPE: 'Operasi atau format file tidak didukung.',
-  TYPE_MISMATCH: 'Format file tidak cocok dengan operasi yang dipilih.',
-  FILE_TOO_LARGE: 'Ukuran file melebihi batas yang diizinkan.',
-  TOO_MANY_FILES: 'Jumlah file melebihi batas yang diizinkan.',
-  TOO_MANY_PAGES: 'Jumlah halaman melebihi batas yang diizinkan.',
-  IMAGE_TOO_LARGE: 'Dimensi gambar melebihi batas yang diizinkan.',
-  CORRUPT_FILE: 'File tidak dapat dibaca. Pastikan file tidak rusak.',
-  PASSWORD_PROTECTED: 'File ini dilindungi password. Buka proteksinya terlebih dahulu.',
-  INVALID_PASSWORD: 'Password PDF salah atau tidak dapat digunakan.',
-  SECRET_UNAVAILABLE: 'Password tidak tersedia. Buat pekerjaan baru dan masukkan password kembali.',
-  ENGINE_UNAVAILABLE: 'Engine pemrosesan tidak tersedia. Coba lagi nanti.',
-  ENGINE_FAILED: 'Konversi gagal. Coba lagi atau gunakan file lain.',
-  TIMEOUT: 'Proses terlalu lama dan dihentikan. Coba file yang lebih kecil.',
-  OUTPUT_INVALID: 'Hasil proses tidak valid.',
-  CANCELLED: 'Pekerjaan dibatalkan.',
-  NOT_FOUND: 'File atau job tidak ditemukan.',
-  CONFLICT: 'Status job berubah. Muat ulang lalu coba lagi.',
-  UNAUTHORIZED: 'Sesi tidak valid atau sudah berakhir.',
-  FORBIDDEN: 'Akses ditolak.',
-  RATE_LIMITED: 'Terlalu banyak permintaan. Coba lagi nanti.',
-  INSUFFICIENT_STORAGE: 'Ruang penyimpanan tidak mencukupi.',
-  VALIDATION_FAILED: 'Data yang dikirim tidak valid.',
-  INTERNAL: 'Terjadi kesalahan internal.'
-};
+const errorMessages = ERROR_MESSAGES;
 
 export const messages = {
   errors: errorMessages,
@@ -42,6 +18,7 @@ export const messages = {
     nav: {
       home: 'Beranda',
       history: 'Riwayat',
+      ops: 'Operasi',
       catalog: 'Katalog Alat',
       catalogShort: 'Katalog',
       settings: 'Pengaturan'
@@ -58,6 +35,39 @@ export const messages = {
       toDark: 'Gunakan tema gelap',
       toLight: 'Gunakan tema terang'
     }
+  },
+  ops: {
+    eyebrow: 'Status layanan',
+    title: 'Dashboard operasional',
+    description: 'Ringkasan antrean, pekerjaan, durasi, penyimpanan, dan heartbeat worker.',
+    loading: 'Memuat metrik operasional…',
+    errorTitle: 'Dashboard tidak dapat dimuat',
+    errorDescription: 'Metrik belum tersedia. Coba muat ulang.',
+    retry: 'Coba lagi',
+    queuesTitle: 'Antrean dan pekerjaan',
+    waiting: 'Menunggu di antrean',
+    activeQueue: 'Aktif di antrean',
+    runningJobs: 'Job berjalan',
+    failedLast24h: 'Gagal dalam 24 jam',
+    queueBreakdown: (heavy: number, light: number) => `Berat ${heavy} · Ringan ${light}`,
+    activeBreakdown: (heavy: number, light: number) => `Berat ${heavy} · Ringan ${light}`,
+    durationTitle: 'Durasi job sukses (30 hari terakhir, maks. 500 sampel)',
+    averageDuration: 'Rata-rata',
+    p95Duration: 'Persentil ke-95',
+    durationSamples: (count: number) => `${count} sampel dengan durasi valid`,
+    noDurationData: 'Belum ada data',
+    resourcesTitle: 'Penyimpanan dan worker',
+    diskFree: 'Ruang disk tersedia',
+    diskUsed: (percent: number) => `${percent}% terpakai pada volume data`,
+    workerHeartbeat: 'Liveness proses worker',
+    workerRecent: 'Heartbeat baru diterima',
+    workerStale: 'Heartbeat kedaluwarsa',
+    workerUnavailable: 'Tidak ada heartbeat valid',
+    workerNoHeartbeat: 'Belum ada heartbeat',
+    workerProcessDetail: (count: number, lastSeen: string) => `${count} proses worker · heartbeat terakhir ${lastSeen}. Ini hanya menandakan proses hidup, bukan kesiapan konsumen antrean.`,
+    refreshStale: 'Pembaruan gagal; metrik berikut adalah data terakhir yang berhasil dimuat.',
+    lastUpdated: (time: string) => `Terakhir berhasil diperbarui: ${time}`,
+    autoRefresh: 'Data diperbarui otomatis setiap 30 detik.'
   },
   history: {
     eyebrow: 'Aktivitas file',
@@ -470,16 +480,10 @@ export const messages = {
     sessionError: 'Sesi tidak valid. Masuk kembali.',
     cancelFailed: 'Job tidak dapat dibatalkan.',
     retryFailed: 'Job tidak dapat diulangi.',
+    retrySafety: 'Keamanan pengulangan',
+    manualRetryHint: 'Kelayakan tombol ulang ditentukan oleh status pekerjaan dan ketersediaan input, bukan oleh saran keamanan ini.',
     actionFailed: 'Aksi tidak dapat dilakukan.',
     errorTitle: 'Hasil tidak tersedia',
-    suggestions: {
-      password: 'Buka proteksi password file terlebih dahulu, lalu coba lagi.',
-      invalidPassword: 'Periksa password PDF yang dimasukkan, lalu buat job baru.',
-      newPasswordJob: 'Password sudah tidak tersedia. Buat job baru dan masukkan password kembali.',
-      smaller: 'Coba file yang lebih kecil atau kurangi jumlah halaman.',
-      retryLater: 'Tunggu sebentar lalu coba lagi.',
-      generic: 'Periksa file dan opsi, lalu coba lagi.'
-    }
   },
   upload: {
     title: 'Unggah file',

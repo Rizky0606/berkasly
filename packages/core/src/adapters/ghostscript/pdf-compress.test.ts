@@ -168,11 +168,11 @@ describe('Ghostscript PDF compression adapter', () => {
       if (command === 'qpdf' && args[0] === '--warning-exit-0' && args[1] === '--check') return result();
 
       if (command === 'qpdf' && args[0] === '--show-npages') return result('1\n');
-      if (command === 'gs') throw new AppError(ErrorCode.TIMEOUT, 'Engine melebihi batas waktu.');
+      if (command === 'gs') throw new AppError(ErrorCode.ENGINE_TIMEOUT, 'Engine melebihi batas waktu.');
       throw new Error('unexpected command');
     });
     await expect(createGhostscriptPdfCompressAdapter(timeoutExecutor).run(input.context))
-      .rejects.toMatchObject({ code: ErrorCode.TIMEOUT });
+      .rejects.toMatchObject({ code: ErrorCode.ENGINE_TIMEOUT });
 
     const cancelController = new AbortController();
     const cancelInput = await makeContext({ preset: 'high' }, cancelController.signal);

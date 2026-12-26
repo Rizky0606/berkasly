@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 
+import { maxUploadBytes } from '@berkasly/core';
 import { parseUploadStream, deleteUploadedParts } from '../../../lib/upload-stream.js';
 import { createOriginalFiles, createStorageDriver } from '../../../lib/files/service.js';
 import { assertSufficientStorage, checkDisk } from '../../../lib/health.js';
@@ -30,7 +31,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     }
     assertSufficientStorage(disk);
     uploaded = await parseUploadStream(request, {
-      maxBytes: config.MAX_UPLOAD_MB * 1024 * 1024,
+      maxBytes: maxUploadBytes(config),
       maxFiles: config.MAX_BATCH_FILES,
       storage
     });

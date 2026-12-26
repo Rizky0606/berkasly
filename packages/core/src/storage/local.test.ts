@@ -1,9 +1,22 @@
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import type * as FsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const storageMock = vi.hoisted(() => ({ copyFile: undefined as (() => Promise<void>) | undefined }));
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof FsPromises>();
+  return {
+    ...actual,
+    copyFile: (...args: Parameters<typeof actual.copyFile>) => storageMock.copyFile === undefined
+      ? actual.copyFile(...args)
+      : storageMock.copyFile()
+  };
+});
 
 import { ErrorCode } from '../errors.js';
 import { LocalStorageDriver } from './local.js';
@@ -101,8 +114,29 @@ describe('LocalStorageDriver', () => {
     }
   });
 
-  it('maps missing reads to NOT_FOUND and accepts exact end truncation', async () => {
-    await expect(driver.getStream('missing.bin')).rejects.toMatchObject({ code: ErrorCode.NOT_FOUND });
+  it('classifies source disappearance during copy as STORAGE_MISSING', async () => {
+    await driver.put('race.bin', Readable.from(['bytes']));
+    const storagePath = join(root, 'race.bin');
+    storageMock.copyFile = async () => {
+      await unlink(storagePath);
+      throw Object.assign(new Error('source disappeared'), { code: 'ENOENT' });
+    };
+    try {
+      await expect(driver.copyToLocal('race.bin', join(root, 'work', 'race.bin')))
+        .rejects.toMatchObject({ code: ErrorCode.STORAGE_MISSING });
+    } finally {
+      storageMock.copyFile = undefined;
+    }
+  });
+
+  it('maps missing and non-regular stored objects to STORAGE_MISSING and preserves destination failures', async () => {
+    await expect(driver.getStream('missing.bin')).rejects.toMatchObject({ code: ErrorCode.STORAGE_MISSING });
+    await expect(driver.copyToLocal('missing.bin', join(root, 'work', 'copy.bin'))).rejects.toMatchObject({ code: ErrorCode.STORAGE_MISSING });
+    await mkdir(join(root, 'directory.bin'));
+    await expect(driver.getStream('directory.bin')).rejects.toMatchObject({ code: ErrorCode.STORAGE_MISSING });
+    await expect(driver.copyToLocal('directory.bin', join(root, 'work', 'directory.bin'))).rejects.toMatchObject({ code: ErrorCode.STORAGE_MISSING });
+    await driver.put('destination-error.bin', Readable.from(['bytes']));
+    await expect(driver.copyToLocal('destination-error.bin', '')).rejects.toMatchObject({ code: ErrorCode.INTERNAL });
     await driver.put('file.bin', Readable.from(['12345']));
     await expect(readStream(await driver.getStream('file.bin', { start: 3, end: 99 }))).resolves.toEqual(Buffer.from('45'));
     await expect(driver.getStream('file.bin', { start: 5, end: 5 })).rejects.toMatchObject({ code: ErrorCode.VALIDATION_FAILED });

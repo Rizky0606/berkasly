@@ -51,7 +51,7 @@ describe('safeExec', () => {
       'setTimeout(() => {}, 5000);'
     ].join('');
 
-    await expect(safeExec(node, ['-e', script], { timeoutMs: 100 })).rejects.toMatchObject({ code: ErrorCode.TIMEOUT });
+    await expect(safeExec(node, ['-e', script], { timeoutMs: 100 })).rejects.toMatchObject({ code: ErrorCode.ENGINE_TIMEOUT });
     // Real time is required here: this verifies that the OS has not allowed the child to outlive its killed group.
     await new Promise((resolve) => setTimeout(resolve, 800));
     await expectMissing(marker);

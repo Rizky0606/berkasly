@@ -3,6 +3,8 @@ import { Readable } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 
+import { ErrorCode } from '@berkasly/core';
+
 const requireSession = vi.fn(async () => ({ user: { id: 'owner' }, token: 'session' }));
 const getOwnedFileForStream = vi.fn(async () => ({
   id: '33333333-3333-4333-8333-333333333333',
@@ -13,7 +15,7 @@ const getOwnedFileForStream = vi.fn(async () => ({
 }));
 const getStream = vi.fn(async () => Readable.from([Buffer.from('abcdef')]));
 const errorResponse = vi.fn((error: unknown) => new Response(JSON.stringify({ error }), {
-  status: typeof error === 'object' && error !== null && 'code' in error && error.code === 'UNSUPPORTED_TYPE' ? 400 : 500
+  status: typeof error === 'object' && error !== null && 'code' in error && error.code === ErrorCode.UNSUPPORTED_FORMAT ? 400 : 500
 }));
 
 vi.mock('../auth/request.js', () => ({ requireSession }));

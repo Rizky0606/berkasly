@@ -332,7 +332,7 @@ function isUtf8Text(bytes: Uint8Array): boolean {
 }
 
 function unsupportedType(): AppError {
-  return new AppError(ErrorCode.UNSUPPORTED_TYPE, 'Format file tidak didukung atau tidak dikenali.');
+  return new AppError(ErrorCode.UNSUPPORTED_FORMAT, 'Format file tidak didukung atau tidak dikenali.');
 }
 
 function isHtmlDocument(bytes: Uint8Array): boolean {
@@ -356,7 +356,7 @@ function isSvgDocument(bytes: Uint8Array): boolean {
     if (commentEnd < 0) return false;
     text = text.slice(commentEnd + 3).trimStart();
   }
-  if (/^<!doctype\s+(?:[a-z_][\w.-]*:)?svg(?:[\s>\[]|$)/iu.test(text)) return true;
+  if (/^<!doctype\s+(?:[a-z_][\w.-]*:)?svg(?:[\s>[]|$)/iu.test(text)) return true;
   return text.startsWith('<svg') && (text[4] === '>' || /[\s>]/u.test(text[4] ?? ''));
 }
 

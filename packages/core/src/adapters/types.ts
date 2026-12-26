@@ -11,6 +11,8 @@ export interface ProcessingLimits {
   maxPdfPages: number;
   /** Optional per-operation timeout override for adapters with a separately configured wall-clock limit. */
   maxOcrRuntimeMs?: number;
+  maxPdfToOfficeRuntimeMs?: number;
+  maxOfficeOutputBytes?: number;
   maxImagePixels: number;
   zipMaxEntries: number;
   zipMaxRatio: number;

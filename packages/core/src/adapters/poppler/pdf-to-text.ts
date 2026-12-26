@@ -22,13 +22,13 @@ export type PdfToTextExecutor = (command: string, args?: readonly string[], opti
 function error(code: ErrorCode): AppError {
   const messages: Partial<Record<ErrorCode, string>> = {
     [ErrorCode.TYPE_MISMATCH]: 'Format file tidak cocok dengan operasi yang dipilih.',
-    [ErrorCode.UNSUPPORTED_TYPE]: 'Operasi atau format file tidak didukung.',
+    [ErrorCode.UNSUPPORTED_FORMAT]: 'Operasi atau format file tidak didukung.',
     [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
     [ErrorCode.PASSWORD_PROTECTED]: 'File terlindungi kata sandi.',
     [ErrorCode.ENGINE_FAILED]: 'Engine gagal memproses file.',
     [ErrorCode.OUTPUT_INVALID]: 'Output hasil proses tidak valid.',
     [ErrorCode.VALIDATION_FAILED]: 'Pilihan ekstraksi PDF tidak valid.',
-    [ErrorCode.TOO_MANY_PAGES]: 'Jumlah halaman melebihi batas yang diizinkan.',
+    [ErrorCode.RESOURCE_LIMIT]: 'Jumlah halaman melebihi batas yang diizinkan.',
     [ErrorCode.FILE_TOO_LARGE]: 'Ukuran file melebihi batas yang diizinkan.'
   };
   return new AppError(code, messages[code] ?? 'Terjadi kesalahan internal.');
@@ -36,7 +36,7 @@ function error(code: ErrorCode): AppError {
 
 function preserved(value: unknown): value is AppError {
   return value instanceof AppError
-    && (value.code === ErrorCode.ENGINE_UNAVAILABLE || value.code === ErrorCode.TIMEOUT || value.code === ErrorCode.CANCELLED);
+    && (value.code === ErrorCode.ENGINE_UNAVAILABLE || value.code === ErrorCode.ENGINE_TIMEOUT || value.code === ErrorCode.CANCELLED);
 }
 
 function password(value: unknown): boolean {
@@ -66,10 +66,10 @@ async function readPageCount(input: AdapterInputFile, executor: PdfToTextExecuto
     }
     const pageCount = Number(value);
     if (!Number.isSafeInteger(pageCount)) throw error(ErrorCode.CORRUPT_FILE);
-    if (pageCount > context.limits.maxPdfPages) throw error(ErrorCode.TOO_MANY_PAGES);
+    if (pageCount > context.limits.maxPdfPages) throw error(ErrorCode.RESOURCE_LIMIT);
     return pageCount;
   } catch (cause) {
-    const inputErrorCodes: readonly ErrorCode[] = [ErrorCode.CORRUPT_FILE, ErrorCode.PASSWORD_PROTECTED, ErrorCode.TOO_MANY_PAGES];
+    const inputErrorCodes: readonly ErrorCode[] = [ErrorCode.CORRUPT_FILE, ErrorCode.PASSWORD_PROTECTED, ErrorCode.RESOURCE_LIMIT];
     if (cause instanceof AppError && inputErrorCodes.includes(cause.code)) throw cause;
     if (preserved(cause)) throw cause;
     throw error(ErrorCode.CORRUPT_FILE);
@@ -124,7 +124,7 @@ function createAdapter(executor: PdfToTextExecutor): Adapter<PdfToTextOptions> {
       if (context.signal.aborted) throw new AppError(ErrorCode.CANCELLED, 'Pekerjaan dibatalkan.');
       if (context.inputs.length !== 1) throw error(ErrorCode.TYPE_MISMATCH);
       const input = context.inputs[0];
-      if (input === undefined || input.mime !== PDF_MIME) throw error(ErrorCode.UNSUPPORTED_TYPE);
+      if (input === undefined || input.mime !== PDF_MIME) throw error(ErrorCode.UNSUPPORTED_FORMAT);
       let options: PdfToTextOptions;
       try { options = pdfToTextOptionsSchema.parse(context.options); } catch { throw error(ErrorCode.VALIDATION_FAILED); }
       const inputInfo = await stat(input.path).catch(() => undefined);

@@ -97,7 +97,7 @@ function killProcessGroup(child: ChildProcess): Promise<void> {
 
 function terminationError(reason: TerminationReason): AppError {
   if (reason === 'timeout') {
-    return new AppError(ErrorCode.TIMEOUT, 'Engine melebihi batas waktu.');
+    return new AppError(ErrorCode.ENGINE_TIMEOUT, 'Engine melebihi batas waktu.');
   }
   if (reason === 'aborted') {
     return new AppError(ErrorCode.CANCELLED, 'Pekerjaan dibatalkan.');

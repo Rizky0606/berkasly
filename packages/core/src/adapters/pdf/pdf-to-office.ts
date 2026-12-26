@@ -2,7 +2,7 @@ import { lstat } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 import { safeExec, type SafeExecOptions, type SafeExecResult } from '../../exec/safe-exec.js';
 import { AppError, ErrorCode } from '../../errors.js';
-import { pdfPageLimit } from '../../validation/pdf-page-limit.js';
+import { DEFAULT_PDF_TO_OFFICE_TIMEOUT_MS, effectivePdfPageLimit } from '../../processing-policy.js';
 import type { Adapter, AdapterContext, AdapterInputFile, AdapterResult } from '../types.js';
 import { pdfToDocxOptionsSchema, type PdfToDocxOptions } from '../../contracts/operations/pdf-to-docx.js';
 import { pdfToXlsxOptionsSchema, type PdfToXlsxOptions } from '../../contracts/operations/pdf-to-xlsx.js';
@@ -17,16 +17,16 @@ function error(code: ErrorCode): AppError {
     [ErrorCode.TYPE_MISMATCH]: 'Format file tidak cocok dengan operasi yang dipilih.',
     [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
     [ErrorCode.PASSWORD_PROTECTED]: 'File terlindungi kata sandi.',
-    [ErrorCode.TOO_MANY_PAGES]: 'Jumlah halaman melebihi batas yang diizinkan.',
+    [ErrorCode.RESOURCE_LIMIT]: 'Jumlah halaman melebihi batas yang diizinkan.',
     [ErrorCode.ENGINE_FAILED]: 'Engine gagal memproses file.',
     [ErrorCode.OUTPUT_INVALID]: 'Output hasil proses tidak valid.'
   };
   return new AppError(code, messages[code] ?? 'Terjadi kesalahan internal.');
 }
 function preserved(value: unknown): value is AppError {
-  return value instanceof AppError && (value.code === ErrorCode.CANCELLED || value.code === ErrorCode.TIMEOUT || value.code === ErrorCode.ENGINE_UNAVAILABLE);
+  return value instanceof AppError && (value.code === ErrorCode.CANCELLED || value.code === ErrorCode.ENGINE_TIMEOUT || value.code === ErrorCode.ENGINE_UNAVAILABLE);
 }
-function options(context: AdapterContext<unknown>, timeoutMs = 600_000): SafeExecOptions {
+function options(context: AdapterContext<unknown>, timeoutMs: number): SafeExecOptions {
   return { cwd: context.workDir, signal: context.signal, timeoutMs, maxStdoutBytes: OUTPUT_LIMIT, maxStderrBytes: OUTPUT_LIMIT };
 }
 function pageCount(result: SafeExecResult, failure: ErrorCode): number {
@@ -67,6 +67,7 @@ function createAdapter<T>(format: Format, executor: Executor): Adapter<T> {
       if (!input || input.mime !== PDF_MIME) throw error(ErrorCode.TYPE_MISMATCH);
       const inStat = await lstat(input.path).catch(() => null);
       if (!inStat?.isFile() || inStat.size <= 0) throw error(ErrorCode.CORRUPT_FILE);
+      const officeTimeoutMs = context.limits.maxPdfToOfficeRuntimeMs ?? DEFAULT_PDF_TO_OFFICE_TIMEOUT_MS;
       const opts = options(context as AdapterContext<unknown>, 10_000);
       let checked: SafeExecResult;
       try { checked = await executor('qpdf', ['--check', input.path], opts); }
@@ -79,21 +80,21 @@ function createAdapter<T>(format: Format, executor: Executor): Adapter<T> {
       try { countResult = await executor('qpdf', ['--show-npages', input.path], opts); }
       catch (cause) { if (preserved(cause)) throw cause; throw error(ErrorCode.CORRUPT_FILE); }
       const sourcePageCount = pageCount(countResult, ErrorCode.CORRUPT_FILE);
-      if (sourcePageCount > pdfPageLimit(operation, context.limits.maxPdfPages)) throw error(ErrorCode.TOO_MANY_PAGES);
+      if (sourcePageCount > effectivePdfPageLimit(operation, context.limits.maxPdfPages)) throw error(ErrorCode.RESOURCE_LIMIT);
       await context.progress('processing');
       const outputPath = join(context.workDir, `converted.${format}`);
-      let ruledTableCount = 0;
+      let ruledTableCount: number;
       try {
         if (docx) {
-          const tables = await executor('python3', ['-c', 'import camelot,json,sys; tables=camelot.read_pdf(sys.argv[1], pages="all", flavor="lattice", parallel=False); print(json.dumps({"ruledTableCount":len(tables)}))', input.path], options(context as AdapterContext<unknown>));
+          const tables = await executor('python3', ['-c', 'import camelot,json,sys; tables=camelot.read_pdf(sys.argv[1], pages="all", flavor="lattice", parallel=False); print(json.dumps({"ruledTableCount":len(tables)}))', input.path], options(context as AdapterContext<unknown>, officeTimeoutMs));
           if (tables.exitCode !== 0) throw error(ErrorCode.ENGINE_FAILED);
           const count = /"ruledTableCount"\s*:\s*(\d+)/u.exec(tables.stdout);
           ruledTableCount = nonNegativeCount(count?.[1]);
-          const result = await executor('docx-from-pdf', ['convert', input.path, outputPath], options(context as AdapterContext<unknown>));
+          const result = await executor('docx-from-pdf', ['convert', input.path, outputPath], options(context as AdapterContext<unknown>, officeTimeoutMs));
           if (result.exitCode !== 0) throw error(ErrorCode.ENGINE_FAILED);
         } else {
           const script = 'import sys, json, camelot; from openpyxl import Workbook; tables=camelot.read_pdf(sys.argv[1], pages="all", flavor="lattice", parallel=False); wb=Workbook(); wb.remove(wb.active); [ (lambda ws,t: [ws.append(list(row)) for row in t.df.itertuples(index=False, name=None)])(wb.create_sheet("Table"+str(i+1)), t) for i,t in enumerate(tables) ]; wb.create_sheet("Table1") if not tables else None; wb.save(sys.argv[2]); print(json.dumps({"ruledTableCount":len(tables)}))';
-          const result = await executor('python3', ['-c', script, input.path, outputPath], options(context as AdapterContext<unknown>));
+          const result = await executor('python3', ['-c', script, input.path, outputPath], options(context as AdapterContext<unknown>, officeTimeoutMs));
           if (result.exitCode !== 0) throw error(ErrorCode.ENGINE_FAILED);
           const reported = /"ruledTableCount"\s*:\s*(\d+)/u.exec(result.stdout);
           ruledTableCount = nonNegativeCount(reported?.[1]);

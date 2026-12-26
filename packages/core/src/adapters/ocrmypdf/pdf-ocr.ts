@@ -2,16 +2,15 @@ import { lstat, stat } from 'node:fs/promises';
 import { basename, extname, join } from 'node:path';
 
 import { pdfOcrOptionsSchema, type PdfOcrOptions } from '../../contracts/operations/pdf-ocr.js';
+import { DEFAULT_OCR_RUNTIME_MS, effectivePdfPageLimit, OCR_SKIP_BIG_MEGAPIXELS } from '../../processing-policy.js';
 import { safeExec, type SafeExecOptions, type SafeExecResult } from '../../exec/safe-exec.js';
 import { AppError, ErrorCode } from '../../errors.js';
-import { pdfPageLimit } from '../../validation/pdf-page-limit.js';
 import type { Adapter, AdapterContext, AdapterInputFile, AdapterResult } from '../types.js';
 
 const PDF_MIME = 'application/pdf';
 const OCR_TESSERACT_TIMEOUT_SECONDS = 120;
 const QPDF_TIMEOUT_MS = 10_000;
 const PDFINFO_TIMEOUT_MS = 10_000;
-const DEFAULT_OCR_EXECUTION_TIMEOUT_MS = 600_000;
 const MAX_ENGINE_OUTPUT_BYTES = 64 * 1024;
 const MAX_TEXT_SAMPLE_BYTES = 64 * 1024;
 const MAX_QUALITY_SAMPLE_PAGES = 3;
@@ -26,19 +25,19 @@ type PdfOcrExecutor = (
 function genericError(code: ErrorCode): AppError {
   const messages: Partial<Record<ErrorCode, string>> = {
     [ErrorCode.TYPE_MISMATCH]: 'Format file tidak cocok dengan operasi yang dipilih.',
-    [ErrorCode.UNSUPPORTED_TYPE]: 'Operasi atau format file tidak didukung.',
+    [ErrorCode.UNSUPPORTED_FORMAT]: 'Operasi atau format file tidak didukung.',
     [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
     [ErrorCode.PASSWORD_PROTECTED]: 'File terlindungi kata sandi.',
     [ErrorCode.ENGINE_FAILED]: 'Engine gagal memproses file.',
     [ErrorCode.OUTPUT_INVALID]: 'Output hasil proses tidak valid.',
-    [ErrorCode.TOO_MANY_PAGES]: 'Jumlah halaman melebihi batas OCR yang diizinkan.'
+    [ErrorCode.RESOURCE_LIMIT]: 'Jumlah halaman melebihi batas OCR yang diizinkan.'
   };
   return new AppError(code, messages[code] ?? 'Terjadi kesalahan internal.');
 }
 
 function isPreservedError(value: unknown): value is AppError {
   return value instanceof AppError
-    && (value.code === ErrorCode.ENGINE_UNAVAILABLE || value.code === ErrorCode.TIMEOUT || value.code === ErrorCode.CANCELLED);
+    && (value.code === ErrorCode.ENGINE_UNAVAILABLE || value.code === ErrorCode.ENGINE_TIMEOUT || value.code === ErrorCode.CANCELLED);
 }
 
 function isPasswordMessage(value: unknown): boolean {
@@ -87,7 +86,7 @@ async function readInputPageCount(
   } catch (cause) {
     if (cause instanceof AppError && cause.code === ErrorCode.PASSWORD_PROTECTED) throw cause;
     if (isPreservedError(cause)) throw cause;
-    if (cause instanceof AppError && cause.code === ErrorCode.TOO_MANY_PAGES) throw cause;
+    if (cause instanceof AppError && cause.code === ErrorCode.RESOURCE_LIMIT) throw cause;
     throw genericError(ErrorCode.CORRUPT_FILE);
   }
 }
@@ -129,18 +128,18 @@ export function createPdfOcrAdapter(executor: PdfOcrExecutor = safeExec): Adapte
       if (inputStat === null || !inputStat.isFile() || inputStat.size <= 0) throw genericError(ErrorCode.CORRUPT_FILE);
 
       const pageCount = await readInputPageCount(input, executor, context.signal, context.workDir);
-      const maxPages = pdfPageLimit('pdf.ocr', context.limits.maxPdfPages);
-      if (pageCount > maxPages) throw genericError(ErrorCode.TOO_MANY_PAGES);
+      const maxPages = effectivePdfPageLimit('pdf.ocr', context.limits.maxPdfPages);
+      if (pageCount > maxPages) throw genericError(ErrorCode.RESOURCE_LIMIT);
 
       const outputPath = join(context.workDir, 'ocr-searchable.pdf');
-      const ocrTimeoutMs = context.limits.maxOcrRuntimeMs ?? DEFAULT_OCR_EXECUTION_TIMEOUT_MS;
+      const ocrTimeoutMs = context.limits.maxOcrRuntimeMs ?? DEFAULT_OCR_RUNTIME_MS;
       const options = commandOptions(context.signal, ocrTimeoutMs, context.workDir);
       try {
         const ocrResult = await executor('ocrmypdf', [
           '--jobs', '1',
           '--language', context.options.language,
           '--skip-text',
-          '--skip-big', '50',
+          '--skip-big', String(OCR_SKIP_BIG_MEGAPIXELS),
           '--output-type', 'pdf',
           '--optimize', '0',
           '--tesseract-timeout', String(OCR_TESSERACT_TIMEOUT_SECONDS),

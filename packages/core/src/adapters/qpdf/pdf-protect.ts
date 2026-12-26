@@ -21,7 +21,7 @@ const MAX_ENGINE_OUTPUT_BYTES = 64 * 1024;
 function failure(code: ErrorCode): AppError {
   const messages: Partial<Record<ErrorCode, string>> = {
     [ErrorCode.TYPE_MISMATCH]: 'Format file tidak cocok dengan operasi yang dipilih.',
-    [ErrorCode.UNSUPPORTED_TYPE]: 'Operasi atau format file tidak didukung.',
+    [ErrorCode.UNSUPPORTED_FORMAT]: 'Operasi atau format file tidak didukung.',
     [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
     [ErrorCode.PASSWORD_PROTECTED]: 'File terlindungi kata sandi.',
     [ErrorCode.INVALID_PASSWORD]: 'Kata sandi PDF tidak benar.',
@@ -29,7 +29,7 @@ function failure(code: ErrorCode): AppError {
     [ErrorCode.ENGINE_UNAVAILABLE]: 'Engine pemrosesan tidak tersedia.',
     [ErrorCode.ENGINE_FAILED]: 'Engine gagal memproses file.',
     [ErrorCode.OUTPUT_INVALID]: 'Output hasil proses tidak valid.',
-    [ErrorCode.TOO_MANY_PAGES]: 'Jumlah halaman melebihi batas yang diizinkan.',
+    [ErrorCode.RESOURCE_LIMIT]: 'Jumlah halaman melebihi batas yang diizinkan.',
     [ErrorCode.CANCELLED]: 'Pekerjaan dibatalkan.'
   };
   return new AppError(code, messages[code] ?? 'Terjadi kesalahan internal.');
@@ -37,7 +37,7 @@ function failure(code: ErrorCode): AppError {
 
 function preserved(error: unknown): error is AppError {
   return error instanceof AppError
-    && (error.code === ErrorCode.ENGINE_UNAVAILABLE || error.code === ErrorCode.TIMEOUT || error.code === ErrorCode.CANCELLED);
+    && (error.code === ErrorCode.ENGINE_UNAVAILABLE || error.code === ErrorCode.ENGINE_TIMEOUT || error.code === ErrorCode.CANCELLED);
 }
 
 function passwordFailure(result: SafeExecResult): boolean {
@@ -74,7 +74,7 @@ async function requireInput(input: AdapterInputFile, context: AdapterContext<unk
     const inputStat = await stat(input.path);
     if (!inputStat.isFile() || inputStat.size <= 0 || input.mime !== PDF_MIME) throw new Error('invalid');
   } catch {
-    throw failure(input.mime === PDF_MIME ? ErrorCode.CORRUPT_FILE : ErrorCode.UNSUPPORTED_TYPE);
+    throw failure(input.mime === PDF_MIME ? ErrorCode.CORRUPT_FILE : ErrorCode.UNSUPPORTED_FORMAT);
   }
   if (context.signal.aborted) throw failure(ErrorCode.CANCELLED);
 }
@@ -165,7 +165,7 @@ function createProtectAdapter(executor: PdfCompressExecutor): Adapter<PdfProtect
         await requireInput(input, context);
         await context.progress('validating', 'Memvalidasi PDF.');
         const inputPages = await inputPageCount(input, context, executor);
-        if (inputPages > context.limits.maxPdfPages) throw failure(ErrorCode.TOO_MANY_PAGES);
+        if (inputPages > context.limits.maxPdfPages) throw failure(ErrorCode.RESOURCE_LIMIT);
         const ownerPassword = randomBytes(32).toString('base64url');
         const permissions = options.data;
         await privateFile(jobFile, JSON.stringify({
@@ -228,7 +228,7 @@ function createUnlockAdapter(executor: PdfCompressExecutor): Adapter<PdfUnlockOp
         await context.progress('validating', 'Memvalidasi PDF.');
         await privateFile(passwordFile, `${password}\n`);
         const inputPages = await inputPageCount(input, context, executor, passwordFile, ErrorCode.INVALID_PASSWORD);
-        if (inputPages > context.limits.maxPdfPages) throw failure(ErrorCode.TOO_MANY_PAGES);
+        if (inputPages > context.limits.maxPdfPages) throw failure(ErrorCode.RESOURCE_LIMIT);
         checkCancelled(context);
         await context.progress('processing', 'Membuka proteksi PDF.');
         const decrypted = await executor('qpdf', [`--password-file=${passwordFile}`, input.path, '--decrypt', '--', outputPath], execOptions(context));

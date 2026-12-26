@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react';
 
 import type { FileDto } from '../../lib/files/service.js';
 import type { JobDto } from '../../lib/jobs/service.js';
+import { errorGuidance } from '@berkasly/core';
 import { messages } from '../../messages/id';
 import {
   AlertCircleIcon,
@@ -108,15 +109,6 @@ function progressStatus(file: FileDto, job: JobDto): 'processing' | 'completed' 
   return fileStatus(file, job);
 }
 
-function suggestionFor(code: string | undefined): string {
-  if (code === 'PASSWORD_PROTECTED') return jobMessages.suggestions.password;
-  if (code === 'INVALID_PASSWORD') return jobMessages.suggestions.invalidPassword;
-  if (code === 'SECRET_UNAVAILABLE') return jobMessages.suggestions.newPasswordJob;
-  if (code === 'FILE_TOO_LARGE' || code === 'TOO_MANY_PAGES') return jobMessages.suggestions.smaller;
-  if (code === 'ENGINE_UNAVAILABLE' || code === 'TIMEOUT') return jobMessages.suggestions.retryLater;
-  return jobMessages.suggestions.generic;
-}
-
 function operationLabel(operation: string): string {
   return messages.history.operations[operation as keyof typeof messages.history.operations] ?? operation;
 }
@@ -155,6 +147,36 @@ function WorkspaceSkeleton() {
       <span className="skeleton skeleton-copy" />
       <span className="skeleton skeleton-copy skeleton-copy-short" />
     </div>
+  );
+}
+
+export function JobWarning({ warning }: Readonly<{ warning: JobDto['warnings'][number] }>) {
+  const isFileFailure = warning.code === 'FILE_FAILED'
+    && warning.suggestedAction !== undefined
+    && warning.retrySafety !== undefined
+    && warning.retrySafetyMessage !== undefined;
+  return (
+    <>
+      {isFileFailure && <p className="tool-muted">File: {warningFileName(warning)}</p>}
+      <strong>{warning.message}</strong>
+      {isFileFailure && (
+        <>
+          <p className="tool-muted">{warning.suggestedAction}</p>
+          <p className="tool-muted"><strong>{jobMessages.retrySafety} ({warning.retrySafety}):</strong> {warning.retrySafetyMessage}</p>
+        </>
+      )}
+    </>
+  );
+}
+
+export function JobFailureGuidance({ error }: Readonly<{ error: NonNullable<JobDto['error']> }>) {
+  return (
+    <>
+      <p>{error.message}</p>
+      <p className="tool-muted">{error.suggestedAction}</p>
+      <p className="tool-muted"><strong>{jobMessages.retrySafety} ({error.retrySafety}):</strong> {error.retrySafetyMessage}</p>
+      <p className="tool-muted">{jobMessages.manualRetryHint}</p>
+    </>
   );
 }
 
@@ -586,6 +608,8 @@ export default function JobWorkspace({ jobId }: Readonly<{ jobId: string }>) {
     </section>
   );
 
+  const failureGuidance = job.error ?? { code: 'INTERNAL', ...errorGuidance('INTERNAL') };
+
   const alertsBlock = (
     <>
       {error !== null && (
@@ -601,7 +625,7 @@ export default function JobWorkspace({ jobId }: Readonly<{ jobId: string }>) {
           <h2 id="job-warning-title">{jobMessages.warningTitle}</h2>
           <ul>
             {otherWarnings.map((warning) => (
-              <li key={`${warning.code}-${warning.message}`}><strong>{warning.message}</strong></li>
+              <li key={`${warning.code}-${warning.message}`}><JobWarning warning={warning} /></li>
             ))}
           </ul>
         </section>
@@ -609,8 +633,9 @@ export default function JobWorkspace({ jobId }: Readonly<{ jobId: string }>) {
       {(job.status === 'FAILED' || job.status === 'CANCELLED') && (
         <section className="job-failure-panel" role="alert" aria-labelledby="job-failure-title">
           <h2 id="job-failure-title">{jobMessages.failureTitle}</h2>
-          <p>{job.error?.message ?? statusLabel}</p>
-          <p className="tool-muted">{suggestionFor(job.error?.code)}</p>
+          {job.error === undefined
+            ? <p>{statusLabel}</p>
+            : <JobFailureGuidance error={failureGuidance} />}
           {canRetry && (
             <button type="button" className="button-primary job-retry" disabled={action !== null} onClick={() => void runAction('retry')}>
               <RefreshIcon size={16} />

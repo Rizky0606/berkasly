@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import {
   createAdapterRegistry,
   createGotenbergDocToPdfAdapter,
@@ -41,6 +43,7 @@ import { queueConcurrency, reconcileDatabaseJobs } from './queues.js';
 import { Semaphore } from './semaphore.js';
 import { createRetentionCleanupScheduler } from './cleanup/scheduler.js';
 import { createMetricsScheduler } from './metrics/scheduler.js';
+import { createWorkerHeartbeatScheduler, type WorkerHeartbeatScheduler } from './metrics/heartbeat.js';
 import { configureSharpRuntime, probeAvifCapability, startAvifCapabilityHeartbeat } from './sharp-config.js';
 
 export const WORKER_PLACEHOLDER = 'worker';
@@ -72,6 +75,7 @@ export async function createWorkerRuntime(): Promise<WorkerRuntime> {
   let startedWorkers: ReturnType<typeof createJobWorkers> | undefined;
   let cleanupScheduler: ReturnType<typeof createRetentionCleanupScheduler> | undefined;
   let metricsScheduler: ReturnType<typeof createMetricsScheduler> | undefined;
+  let workerHeartbeat: WorkerHeartbeatScheduler | undefined;
   try {
     database = createDbClient(config.DATABASE_URL);
     queues = createJobQueues(config.REDIS_URL);
@@ -79,6 +83,12 @@ export async function createWorkerRuntime(): Promise<WorkerRuntime> {
     const activeDatabase = database;
     const activeQueues = queues;
     await activeQueues.setAvifCapability(avifEnabled);
+    workerHeartbeat = createWorkerHeartbeatScheduler({
+      instanceId: randomUUID(),
+      publish: (instanceId, timestamp) => activeQueues.setWorkerHeartbeat(instanceId, timestamp),
+      clear: (instanceId) => activeQueues.clearWorkerHeartbeat(instanceId),
+      logger
+    });
     const heartbeat = startAvifCapabilityHeartbeat(
       (enabled) => activeQueues.setAvifCapability(enabled),
       avifEnabled,
@@ -158,6 +168,7 @@ export async function createWorkerRuntime(): Promise<WorkerRuntime> {
         await workers.close();
         await cleanup.close();
         await metrics.close();
+        await workerHeartbeat?.close();
         await activeQueues.close();
         await activeDatabase.$disconnect();
       }
@@ -165,6 +176,7 @@ export async function createWorkerRuntime(): Promise<WorkerRuntime> {
   } catch (error) {
     avifHeartbeat?.close();
     await startedWorkers?.close().catch(() => undefined);
+    await workerHeartbeat?.close();
     await cleanupScheduler?.close().catch(() => undefined);
     await metricsScheduler?.close().catch(() => undefined);
     await queues?.close().catch(() => undefined);

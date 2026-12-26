@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import nextConfig from '../../next.config';
-import { listTools } from '@berkasly/core';
+import { ERROR_MESSAGES, ErrorCode, listTools } from '@berkasly/core';
 import { messages } from '../messages/id';
 
 describe('web workspace', () => {
@@ -9,8 +9,9 @@ describe('web workspace', () => {
     expect(nextConfig.output).toBe('standalone');
   });
 
-  it('defines an Indonesian message for every shared error code', async () => {
-    const { ErrorCode } = await import('@berkasly/core');
+  it('defines an Indonesian message for every shared error code', () => {
+    expect(Object.keys(ERROR_MESSAGES).sort()).toEqual([...Object.values(ErrorCode)].sort());
+    expect(messages.errors).toEqual(ERROR_MESSAGES);
     for (const code of Object.values(ErrorCode)) {
       expect(messages.errors[code]).toBeTruthy();
     }

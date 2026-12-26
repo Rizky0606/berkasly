@@ -37,7 +37,7 @@ Angka limit/timeout adalah **titik awal**; ubah berdasarkan benchmark (`tools/be
 
 | Limit | Default | Berlaku untuk |
 |---|---:|---|
-| `MAX_UPLOAD_MB` | 100 | semua upload |
+| `MAX_UPLOAD_MB` | 100 | setiap file upload (batas per-file) |
 | `MAX_BATCH_FILES` | 10 | file per job |
 | `MAX_PDF_PAGES` | 500 | batas umum operasi PDF dan verifikasi output PDF |
 | Batas halaman OCR | `min(MAX_PDF_PAGES, 50)` | input dan output `pdf.ocr` |
@@ -47,8 +47,8 @@ Angka limit/timeout adalah **titik awal**; ubah berdasarkan benchmark (`tools/be
 | `MAX_IMAGE_MEGAPIXELS` | 100 | gambar (set `limitInputPixels` Sharp) |
 | Batas raster SVG | 10.000 px per sisi; total tetap dibatasi `MAX_IMAGE_MEGAPIXELS` | `image.svg_to_raster` |
 | `ZIP_MAX_ENTRIES` | 1000 | ekstraksi ZIP |
-| `ZIP_MAX_RATIO` | 100 | rasio total-uncompressed / compressed |
-| `ZIP_MAX_TOTAL_MB` | 1024 | total ukuran terekstrak |
+| `ZIP_MAX_RATIO` | 100 | rasio uncompressed / compressed untuk setiap entri saat ekstraksi ZIP |
+| `ZIP_MAX_TOTAL_MB` | 1024 | total ukuran terekstrak; juga membatasi total input pada pembuatan arsip |
 
 ## 3. Detail per engine
 
@@ -59,8 +59,8 @@ Angka limit/timeout adalah **titik awal**; ubah berdasarkan benchmark (`tools/be
 - Client memakai timeout request 120 detik secara default, maksimal dua attempt total; retry hanya network error dan HTTP 408, 429, 502, 503, atau 504. Queue worker memakai kelas resource `heavy` dan semaphore `HEAVY_SLOTS`.
 - Response PDF diverifikasi worker dengan magic bytes, `qpdf --check`, dan `qpdf --show-npages`; jumlah halaman harus bilangan positif dan tidak boleh melebihi `MAX_PDF_PAGES`.
 - Setelah PDF lolos verifikasi, worker membuat preview halaman pertama dengan `pdftoppm -r 60 -f 1 -l 1 -png <pdf> <prefix>`. File `${prefix}-1.png` harus regular dan non-empty, lalu diverifikasi sebagai PNG sebelum disimpan sebagai `StoredFile` role `PREVIEW` pada namespace `previews`.
-- Kegagalan qpdf, output kosong/non-regular, jumlah halaman tidak valid, atau thumbnail yang gagal dibuat dipetakan ke `OUTPUT_INVALID`; jumlah halaman di atas `MAX_PDF_PAGES` dipetakan ke `TOO_MANY_PAGES`. `ENGINE_UNAVAILABLE`, timeout, dan pembatalan tetap dipertahankan; job tidak pernah dipersist sebagian dan workDir dibersihkan di `finally`.
-- Pemetaan error aman: HTTP 400/422 → `CORRUPT_FILE`, indikasi password/enkripsi dari response → `PASSWORD_PROTECTED`, engine tidak tersedia setelah retry → `ENGINE_UNAVAILABLE`, timeout → `TIMEOUT`.
+- Kegagalan qpdf, output kosong/non-regular, jumlah halaman tidak valid, atau thumbnail yang gagal dibuat dipetakan ke `OUTPUT_INVALID`; jumlah halaman di atas `MAX_PDF_PAGES` dipetakan ke `RESOURCE_LIMIT`. `ENGINE_UNAVAILABLE`, `ENGINE_TIMEOUT`, dan pembatalan tetap dipertahankan; job tidak pernah dipersist sebagian dan workDir dibersihkan di `finally`.
+- Pemetaan error aman: HTTP 400/422 → `CORRUPT_FILE`, indikasi password/enkripsi dari response → `PASSWORD_PROTECTED`, engine tidak tersedia setelah retry → `ENGINE_UNAVAILABLE`, timeout → `ENGINE_TIMEOUT`.
 - Endpoint: `POST /forms/libreoffice/convert` (multipart), 1 request pada satu waktu (semaphore heavy).
 - Format LibreOffice yang digunakan: Word processing `.txt`, `.odt`, `.rtf`; spreadsheets `.xlsx`, `.ods`; presentations `.pptx`, `.odp`. Runtime direct conversion tetap perlu dijalankan di Docker/ARM64 deployment.
 - TXT memakai route LibreOffice langsung. HTML tidak masuk ke `doc.to_pdf`; ia memakai operasi terpisah `html.to_pdf`, satu file upload dengan MIME `text/html`, tanpa URL atau opsi, dan endpoint `POST /forms/chromium/convert/html` dengan multipart `files` bernama tetap `index.html`.

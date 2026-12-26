@@ -5,20 +5,25 @@ import { join, resolve } from 'node:path';
 
 import {
   AppError,
+  ERROR_MESSAGES,
   ErrorCode,
+  errorGuidance,
   MAX_MAGIC_SCAN_BYTES,
   MAX_SVG_RASTER_EDGE,
+  effectivePdfPageLimit,
+  maxImagePixels,
+  maxOutputBytes,
+  operationTimeoutSeconds,
+  processingLimitsFromConfig,
   createStorageKey,
   detectMagicBytes,
   detectMagicBytesFromParts,
-  pdfPageLimit,
   toAppError,
   type Adapter,
   type AdapterInputFile,
   type AdapterRegistry,
   type BerkaslyConfig,
   type Logger,
-  type ProcessingLimits,
   safeExec,
   createGotenbergDocToPdfAdapter,
   type StorageDriver
@@ -28,7 +33,7 @@ import { FileRole, JobStatus, type Prisma, type PrismaClient } from '@berkasly/d
 import { Semaphore } from './semaphore.js';
 import { createPdfThumbnail, verifyPdf } from './verify/pdf.js';
 import { createImageThumbnail } from './verify/image.js';
-import { MAX_OFFICE_OUTPUT_BYTES, verifyOutput, type VerifiedOutput } from './verify.js';
+import { verifyOutput, type VerifiedOutput } from './verify.js';
 
 interface StoredFileRecord {
   id: string;
@@ -81,38 +86,15 @@ export interface ProcessorDependencies {
 }
 
 const JOB_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
-const ARCHIVE_TIMEOUT_SECONDS = 120;
 const OFFICE_MIMES = new Set([
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation'
 ]);
 
-const SAFE_MESSAGES: Partial<Record<ErrorCode, string>> = {
-  [ErrorCode.UNSUPPORTED_TYPE]: 'Operasi atau format file tidak didukung.',
-  [ErrorCode.TYPE_MISMATCH]: 'Format file tidak cocok dengan operasi yang dipilih.',
-  [ErrorCode.FILE_TOO_LARGE]: 'Ukuran file melebihi batas yang diizinkan.',
-  [ErrorCode.TOO_MANY_FILES]: 'Jumlah file melebihi batas yang diizinkan.',
-  [ErrorCode.TOO_MANY_PAGES]: 'Jumlah halaman melebihi batas yang diizinkan.',
-  [ErrorCode.IMAGE_TOO_LARGE]: 'Dimensi gambar melebihi batas yang diizinkan.',
-  [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
-  [ErrorCode.PASSWORD_PROTECTED]: 'File terlindungi kata sandi.',
-  [ErrorCode.INVALID_PASSWORD]: 'Kata sandi PDF tidak benar.',
-  [ErrorCode.SECRET_UNAVAILABLE]: 'Kata sandi tidak tersedia atau telah kedaluwarsa. Buat job baru.',
-  [ErrorCode.ENGINE_UNAVAILABLE]: 'Engine pemrosesan tidak tersedia.',
-  [ErrorCode.ENGINE_FAILED]: 'Engine gagal memproses file.',
-  [ErrorCode.TIMEOUT]: 'Pemrosesan melewati batas waktu.',
-  [ErrorCode.OUTPUT_INVALID]: 'Output hasil proses tidak valid.',
-  [ErrorCode.CANCELLED]: 'Pekerjaan dibatalkan.',
-  [ErrorCode.NOT_FOUND]: 'File atau job tidak ditemukan.',
-  [ErrorCode.VALIDATION_FAILED]: 'Data job tidak valid.',
-  [ErrorCode.CONFLICT]: 'Status job berubah dan tidak dapat diproses.',
-  [ErrorCode.INTERNAL]: 'Terjadi kesalahan internal.'
-};
-
 function safeWorkerError(error: unknown, timedOut = false, aborted = false, fileName?: string): AppError {
-  if (timedOut) return new AppError(ErrorCode.TIMEOUT, SAFE_MESSAGES[ErrorCode.TIMEOUT] ?? 'Pemrosesan gagal.');
-  if (aborted) return new AppError(ErrorCode.CANCELLED, SAFE_MESSAGES[ErrorCode.CANCELLED] ?? 'Pekerjaan dibatalkan.');
+  if (timedOut) return new AppError(ErrorCode.ENGINE_TIMEOUT, ERROR_MESSAGES[ErrorCode.ENGINE_TIMEOUT]);
+  if (aborted) return new AppError(ErrorCode.CANCELLED, ERROR_MESSAGES[ErrorCode.CANCELLED]);
   const appError = toAppError(error);
   const detailName = typeof appError.details?.fileName === 'string' ? appError.details.fileName : undefined;
   const safeName = detailName === undefined && fileName === undefined
@@ -120,34 +102,10 @@ function safeWorkerError(error: unknown, timedOut = false, aborted = false, file
     : safeOutputName(detailName ?? fileName ?? 'input', 'input');
   const includeName = safeName !== undefined
     && (appError.code === ErrorCode.CORRUPT_FILE || appError.code === ErrorCode.PASSWORD_PROTECTED);
-  const message = SAFE_MESSAGES[appError.code] ?? 'Terjadi kesalahan internal.';
+  const message = ERROR_MESSAGES[appError.code];
   return new AppError(appError.code, includeName ? `${safeName}: ${message}` : message, includeName ? { details: { fileName: safeName } } : {});
 }
 
-function timeoutSecondsForOperation(operation: string, config: ProcessorConfig): number {
-  if (operation === 'doc.to_pdf' || operation === 'html.to_pdf') return config.TIMEOUT_DOC_TO_PDF_S;
-  if (operation === 'pdf.compress') return config.TIMEOUT_PDF_COMPRESS_S;
-  if (operation === 'compress.target_size') return config.TIMEOUT_TARGET_SIZE_S;
-  if (operation === 'pdf.to_images') return config.TIMEOUT_PDF_TO_IMAGES_S;
-  if (operation === 'pdf.to_txt') return config.TIMEOUT_PDF_TO_IMAGES_S;
-  if (operation === 'pdf.ocr') return config.TIMEOUT_PDF_OCR_S;
-  if (operation === 'pdf.to_docx' || operation === 'pdf.to_xlsx') return config.TIMEOUT_PDF_TO_OFFICE_S;
-  if (operation === 'archive.zip_create' || operation === 'archive.zip_extract') return ARCHIVE_TIMEOUT_SECONDS;
-  return config.TIMEOUT_IMAGE_S;
-}
-
-function limitsFromConfig(config: ProcessorConfig): ProcessingLimits {
-  return {
-    maxUploadBytes: config.MAX_UPLOAD_MB * 1024 * 1024,
-    maxBatchFiles: config.MAX_BATCH_FILES,
-    maxPdfPages: config.MAX_PDF_PAGES,
-    maxOcrRuntimeMs: config.TIMEOUT_PDF_OCR_S * 1000,
-    maxImagePixels: config.MAX_IMAGE_MEGAPIXELS * 1_000_000,
-    zipMaxEntries: config.ZIP_MAX_ENTRIES,
-    zipMaxRatio: config.ZIP_MAX_RATIO,
-    zipMaxTotalBytes: config.ZIP_MAX_TOTAL_MB * 1024 * 1024
-  };
-}
 
 function safeOutputName(name: string, fallback: string): string {
   const candidate = name
@@ -299,6 +257,7 @@ async function persistOutputs(
   const ttlHours = user?.retentionOutputHours ?? dependencies.config.OUTPUT_TTL_HOURS;
   const expiresAt = new Date(now.getTime() + ttlHours * 60 * 60 * 1000);
   const outputIds = new Map<string, ReturnType<typeof randomUUID>>();
+  const outputLimits = processingLimitsFromConfig(dependencies.config);
   for (const verified of outputs) {
     if (verified.output.role === 'OUTPUT') outputIds.set(verified.output.path, randomUUID());
   }
@@ -307,10 +266,7 @@ async function persistOutputs(
       const id = outputIds.get(verified.output.path) ?? randomUUID();
       const storageKey = createStorageKey(verified.output.role === 'PREVIEW' ? 'previews' : 'outputs', now, id);
       const stored = await dependencies.storage.putFromLocal(storageKey, verified.output.path, {
-        maxBytes: verified.mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-          || verified.mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-          ? MAX_OFFICE_OUTPUT_BYTES
-          : dependencies.config.MAX_UPLOAD_MB * 1024 * 1024
+        maxBytes: maxOutputBytes(verified.mime, outputLimits)
       });
       created.push({ id, storageKey });
       const file = await dependencies.database.storedFile.create({
@@ -342,7 +298,7 @@ async function persistOutputs(
 function isFatalPerFileError(error: unknown): boolean {
   const code = toAppError(error).code;
   return code === ErrorCode.CANCELLED
-    || code === ErrorCode.TIMEOUT
+    || code === ErrorCode.ENGINE_TIMEOUT
     || code === ErrorCode.ENGINE_UNAVAILABLE
     || code === ErrorCode.CONFLICT
     || code === ErrorCode.INVALID_PASSWORD
@@ -352,9 +308,13 @@ function isFatalPerFileError(error: unknown): boolean {
 
 function fileFailureWarning(file: Pick<StoredFileRecord, 'id' | 'originalName'>, errorCode: ErrorCode): Prisma.InputJsonValue {
   const safeName = safeOutputName(file.originalName, 'input');
+  const guidance = errorGuidance(errorCode);
   return {
     code: 'FILE_FAILED',
-    message: `${safeName}: ${errorCode}`,
+    message: guidance.message,
+    suggestedAction: guidance.suggestedAction,
+    retrySafety: guidance.retrySafety,
+    retrySafetyMessage: guidance.retrySafetyMessage,
     details: { fileId: file.id, fileName: safeName, errorCode }
   } as Prisma.InputJsonValue;
 }
@@ -418,14 +378,14 @@ export async function processJob(
     await mkdir(workDir, { recursive: true, mode: 0o700 });
     if (job.operation === 'pdf.protect' || job.operation === 'pdf.unlock') {
       jobSecret = await dependencies.getSecret(job.id) ?? undefined;
-      if (jobSecret === undefined) throw new AppError(ErrorCode.SECRET_UNAVAILABLE, SAFE_MESSAGES[ErrorCode.SECRET_UNAVAILABLE] ?? 'Kata sandi tidak tersedia.');
+      if (jobSecret === undefined) throw new AppError(ErrorCode.SECRET_UNAVAILABLE, ERROR_MESSAGES[ErrorCode.SECRET_UNAVAILABLE]);
       if (job.operation === 'pdf.protect') {
         passwordFile = join(workDir, 'qpdf-worker.password');
         await writeFile(passwordFile, `${jobSecret}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
       }
     }
-    const limits = limitsFromConfig(dependencies.config);
-    const maxPdfPages = pdfPageLimit(job.operation, limits.maxPdfPages);
+    const limits = processingLimitsFromConfig(dependencies.config);
+    const maxPdfPages = effectivePdfPageLimit(job.operation, limits.maxPdfPages);
     await updateStage(dependencies.database, job.id, 'validating');
     await dependencies.database.job.updateMany({
       where: { id: job.id, status: JobStatus.RUNNING },
@@ -511,7 +471,7 @@ export async function processJob(
       const progressIndex = item.inputs.length > 1 ? item.inputs.findIndex((input) => input.id === item.file.id) : job.inputs.findIndex((input) => input.fileId === item.file.id);
       const fileIndex = progressIndex < 0 ? 0 : progressIndex;
       if (item.inputs.length === 1) await updateFileProgress(dependencies.database, job.id, metrics, fileIndex, item.file.id, item.file.originalName, 'processing');
-      const abort = bridgeAbort(jobAbort.signal, timeoutSecondsForOperation(job.operation, dependencies.config));
+      const abort = bridgeAbort(jobAbort.signal, operationTimeoutSeconds(job.operation, dependencies.config));
       timeoutCheck = abort.timedOut;
       try {
         await updateStage(dependencies.database, job.id, 'processing');
@@ -531,7 +491,7 @@ export async function processJob(
           }
         });
         timedOut = abort.timedOut();
-        if (timedOut) throw new AppError(ErrorCode.TIMEOUT, 'Pemrosesan melewati batas waktu.');
+        if (timedOut) throw new AppError(ErrorCode.ENGINE_TIMEOUT, 'Pemrosesan melewati batas waktu.');
         if (jobAbort.signal.aborted) throw new AppError(ErrorCode.CANCELLED, 'Pekerjaan dibatalkan.');
         await ensureRunning(dependencies.database, job.id);
         await updateStage(dependencies.database, job.id, 'verifying');
@@ -542,7 +502,8 @@ export async function processJob(
             signal: abort.controller.signal,
             maxPdfPages,
             ...(job.operation === 'pdf.protect' && passwordFile !== undefined ? { passwordFile } : {}),
-            maxImagePixels: dependencies.config.MAX_IMAGE_MEGAPIXELS * 1_000_000,
+            maxImagePixels: maxImagePixels(dependencies.config),
+            maxOfficeOutputBytes: limits.maxOfficeOutputBytes,
             ...(job.operation === 'image.svg_to_raster' ? { maxImageEdge: MAX_SVG_RASTER_EDGE } : {})
           });
           verified.push(checked);
@@ -641,11 +602,11 @@ export async function processJob(
               item.file.originalName,
               `${job.id}-${item.file.id}-source`,
               abort.controller.signal,
-              dependencies.config.MAX_IMAGE_MEGAPIXELS * 1_000_000
+              maxImagePixels(dependencies.config)
             );
             const sourcePreview = await verifyOutput(sourceThumbnail, item.workDir, {
               signal: abort.controller.signal,
-              maxImagePixels: dependencies.config.MAX_IMAGE_MEGAPIXELS * 1_000_000
+              maxImagePixels: maxImagePixels(dependencies.config)
             });
             sourcePreview.sourceFileId = item.file.id;
             previews.push(sourcePreview);
@@ -658,11 +619,11 @@ export async function processJob(
             verifiedOutput.output.suggestedName,
             `output-${previews.length}`,
             abort.controller.signal,
-            dependencies.config.MAX_IMAGE_MEGAPIXELS * 1_000_000
+            maxImagePixels(dependencies.config)
           );
           const outputPreview = await verifyOutput(outputThumbnail, item.workDir, {
             signal: abort.controller.signal,
-            maxImagePixels: dependencies.config.MAX_IMAGE_MEGAPIXELS * 1_000_000
+            maxImagePixels: maxImagePixels(dependencies.config)
           });
           outputPreview.sourcePath = verifiedOutput.output.path;
           previews.push(outputPreview);

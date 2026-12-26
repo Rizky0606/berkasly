@@ -38,10 +38,10 @@ function cancelled(): AppError {
 
 function safeError(code: ErrorCode): AppError {
   const messages: Partial<Record<ErrorCode, string>> = {
-    [ErrorCode.UNSUPPORTED_TYPE]: 'Operasi atau format file tidak didukung.',
+    [ErrorCode.UNSUPPORTED_FORMAT]: 'Operasi atau format file tidak didukung.',
     [ErrorCode.TYPE_MISMATCH]: 'Format file tidak cocok dengan operasi yang dipilih.',
     [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
-    [ErrorCode.IMAGE_TOO_LARGE]: 'Dimensi gambar melebihi batas yang diizinkan.',
+    [ErrorCode.RESOURCE_LIMIT]: 'Dimensi gambar melebihi batas yang diizinkan.',
     [ErrorCode.OUTPUT_INVALID]: 'Output hasil proses tidak valid.',
     [ErrorCode.ENGINE_FAILED]: 'Engine gagal memproses file.'
   };
@@ -51,7 +51,7 @@ function safeError(code: ErrorCode): AppError {
 function mapSharpError(code: ErrorCode, error: unknown): AppError {
   if (error instanceof AppError) return error;
   if (error instanceof Error && /pixel limit|too many pixels/iu.test(error.message)) {
-    return safeError(ErrorCode.IMAGE_TOO_LARGE);
+    return safeError(ErrorCode.RESOURCE_LIMIT);
   }
   return safeError(code);
 }
@@ -115,7 +115,7 @@ export const targetSizeAdapter: Adapter<TargetSizeOptions> = {
     if (context.signal.aborted) throw cancelled();
     const input = context.inputs[0];
     if (input === undefined || !SUPPORTED_INPUT_MIMES.has(input.mime)) {
-      throw safeError(input === undefined ? ErrorCode.TYPE_MISMATCH : ErrorCode.UNSUPPORTED_TYPE);
+      throw safeError(input === undefined ? ErrorCode.TYPE_MISMATCH : ErrorCode.UNSUPPORTED_FORMAT);
     }
     const options = targetSizeOptionsSchema.parse(context.options);
     const format = FORMAT_FOR_MIME[input.mime];
@@ -136,7 +136,7 @@ export const targetSizeAdapter: Adapter<TargetSizeOptions> = {
     if (!hasValidDimensions(sourceMetadata.width, sourceMetadata.height)) throw safeError(ErrorCode.CORRUPT_FILE);
     const sourceWidth = sourceMetadata.width;
     const sourceHeight = sourceMetadata.height;
-    if (sourceWidth * sourceHeight > context.limits.maxImagePixels) throw safeError(ErrorCode.IMAGE_TOO_LARGE);
+    if (sourceWidth * sourceHeight > context.limits.maxImagePixels) throw safeError(ErrorCode.RESOURCE_LIMIT);
 
     const outputPath = join(context.workDir, `${context.jobId}-${input.id}-target-size.${format === 'jpeg' ? 'jpg' : format}`);
     const candidatePaths: string[] = [];

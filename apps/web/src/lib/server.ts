@@ -6,7 +6,7 @@ let runtime: { config: BerkaslyConfig; database: PrismaClient; logger: Logger } 
 
 export async function getCatalogCapabilities(): Promise<CatalogCapabilities> {
   const { config } = getServerRuntime();
-  let avifEnabled = false;
+  let avifEnabled: boolean;
   try {
     avifEnabled = await jobQueueBroker(config).getAvifCapability();
   } catch {

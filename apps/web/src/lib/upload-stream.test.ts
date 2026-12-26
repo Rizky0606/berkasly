@@ -202,7 +202,7 @@ describe('parseUploadStream', () => {
         maxBytes: 100,
         maxFiles: 1,
         storage: new LocalStorageDriver(root)
-      })).rejects.toMatchObject({ code: 'UNSUPPORTED_TYPE' });
+      })).rejects.toMatchObject({ code: 'UNSUPPORTED_FORMAT' });
       expect(await readdir(root, { recursive: true })).not.toContain('evil.pdf');
     } finally {
       await rm(root, { recursive: true, force: true });

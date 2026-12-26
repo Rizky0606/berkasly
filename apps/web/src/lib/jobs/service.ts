@@ -4,6 +4,10 @@ import {
   JOB_OPERATIONS,
   AppError,
   ErrorCode,
+  errorGuidance,
+  normalizeErrorCode,
+  ERROR_MESSAGES,
+  type RetrySafety,
   assertJobTransition,
   isQueueName,
   jobCreateInputSchema,
@@ -38,9 +42,16 @@ export interface JobDto {
   inputs: FileDto[];
   outputs: FileDto[];
   previews: FileDto[];
-  warnings: Array<{ code: string; message: string; details?: unknown }>;
+  warnings: Array<{
+    code: string;
+    message: string;
+    details?: unknown;
+    suggestedAction?: string;
+    retrySafety?: RetrySafety;
+    retrySafetyMessage?: string;
+  }>;
   metrics?: Record<string, number | string>;
-  error?: { code: string; message: string };
+  error?: { code: string; message: string; suggestedAction: string; retrySafety: RetrySafety; retrySafetyMessage: string };
   queuedAt: string;
   startedAt?: string;
   finishedAt?: string;
@@ -54,15 +65,42 @@ export function jobQueueBroker(config: Pick<BerkaslyConfig, 'REDIS_URL'>): Retur
 function broker(config: Pick<BerkaslyConfig, 'REDIS_URL'>): JobQueueBroker {
   return jobQueueBroker(config);
 }
+function safeWarningFilename(value: unknown): string {
+  if (typeof value !== 'string') return 'input';
+  const safeValue = Array.from(value).filter((character) => {
+    const codePoint = character.codePointAt(0)!;
+    return codePoint > 0x1f && codePoint !== 0x7f;
+  }).join('');
+  const candidate = safeValue.split(/[\\/]/u).at(-1)?.trim() ?? '';
+  return candidate.length === 0 || candidate === '.' || candidate === '..' ? 'input' : Array.from(candidate).slice(0, 255).join('');
+}
 
 export function toJobDto(job: JobRecord): JobDto {
   const files = job.outputs.map(toFileDto);
   const warnings = Array.isArray(job.warnings) ? job.warnings.flatMap((value) => {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return [];
     const warning = value as Record<string, unknown>;
-    return typeof warning.code === 'string' && typeof warning.message === 'string'
-      ? [{ code: warning.code, message: warning.message, ...(warning.details === undefined ? {} : { details: warning.details }) }]
-      : [];
+    if (typeof warning.code !== 'string' || typeof warning.message !== 'string') return [];
+    const details = warning.details;
+    if (warning.code === 'FILE_FAILED') {
+      const fileDetails = typeof details === 'object' && details !== null && !Array.isArray(details)
+        ? details as Record<string, unknown>
+        : {};
+      const guidance = errorGuidance(normalizeErrorCode(typeof fileDetails.errorCode === 'string' ? fileDetails.errorCode : ''));
+      return [{
+        code: warning.code,
+        message: guidance.message,
+        suggestedAction: guidance.suggestedAction,
+        retrySafety: guidance.retrySafety,
+        retrySafetyMessage: guidance.retrySafetyMessage,
+        details: {
+          ...(typeof fileDetails.fileId === 'string' ? { fileId: fileDetails.fileId } : {}),
+          fileName: safeWarningFilename(fileDetails.fileName),
+          errorCode: normalizeErrorCode(typeof fileDetails.errorCode === 'string' ? fileDetails.errorCode : '')
+        }
+      }];
+    }
+    return [{ code: warning.code, message: warning.message, ...(details === undefined ? {} : { details }) }];
   }) : [];
   const metrics: Record<string, number | string> = {};
   if (typeof job.metrics === 'object' && job.metrics !== null && !Array.isArray(job.metrics)) {
@@ -80,7 +118,11 @@ export function toJobDto(job: JobRecord): JobDto {
     ...(job.finishedAt === null ? {} : { finishedAt: job.finishedAt.toISOString() })
   };
   if (Object.keys(metrics).length > 0) dto.metrics = metrics;
-  if (job.errorCode !== null && job.errorMessage !== null) dto.error = { code: job.errorCode, message: job.errorMessage };
+  if (job.errorCode !== null) {
+    const code = normalizeErrorCode(job.errorCode);
+    const guidance = errorGuidance(code);
+    dto.error = { code, ...guidance };
+  }
   return dto;
 }
 
@@ -95,7 +137,7 @@ export async function createOwnerJob(
   if (!result.success) throw new AppError(ErrorCode.VALIDATION_FAILED, 'Data job tidak valid.');
   const input = result.data;
   if (input.operation === 'noop.copy' && config.NODE_ENV === 'production') {
-    throw new AppError(ErrorCode.UNSUPPORTED_TYPE, 'Operasi ini tidak tersedia.');
+    throw new AppError(ErrorCode.UNSUPPORTED_OPERATION, 'Operasi ini tidak tersedia.');
   }
   const fileIds = [...new Set(input.inputFileIds)];
   if (fileIds.length > config.MAX_BATCH_FILES) {

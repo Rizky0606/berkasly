@@ -26,10 +26,10 @@ type SharpMetadata = Awaited<ReturnType<ReturnType<typeof sharp>['metadata']>>;
 
 function safeError(code: ErrorCode): AppError {
   const messages: Partial<Record<ErrorCode, string>> = {
-    [ErrorCode.UNSUPPORTED_TYPE]: 'Operasi atau format file tidak didukung.',
+    [ErrorCode.UNSUPPORTED_FORMAT]: 'Operasi atau format file tidak didukung.',
     [ErrorCode.TYPE_MISMATCH]: 'Format file tidak cocok dengan operasi yang dipilih.',
     [ErrorCode.CORRUPT_FILE]: 'File rusak atau tidak dapat dibaca.',
-    [ErrorCode.IMAGE_TOO_LARGE]: 'Dimensi gambar melebihi batas yang diizinkan.',
+    [ErrorCode.RESOURCE_LIMIT]: 'Dimensi gambar melebihi batas yang diizinkan.',
     [ErrorCode.OUTPUT_INVALID]: 'Output hasil proses tidak valid.'
   };
   return new AppError(code, messages[code] ?? 'Terjadi kesalahan internal.');
@@ -38,7 +38,7 @@ function safeError(code: ErrorCode): AppError {
 function mapSharpError(code: ErrorCode, error: unknown): AppError {
   if (error instanceof AppError) return error;
   if (error instanceof Error && /pixel limit|too many pixels/iu.test(error.message)) {
-    return safeError(ErrorCode.IMAGE_TOO_LARGE);
+    return safeError(ErrorCode.RESOURCE_LIMIT);
   }
   return safeError(code);
 }
@@ -79,7 +79,7 @@ const imageStripMetadataAdapter: Adapter<ImageStripMetadataOptions> = {
     if (context.signal.aborted) throw cancelled();
     const input = context.inputs[0];
     if (input === undefined || !SUPPORTED_MIMES.has(input.mime)) {
-      throw input === undefined ? safeError(ErrorCode.TYPE_MISMATCH) : safeError(ErrorCode.UNSUPPORTED_TYPE);
+      throw input === undefined ? safeError(ErrorCode.TYPE_MISMATCH) : safeError(ErrorCode.UNSUPPORTED_FORMAT);
     }
     imageStripMetadataOptionsSchema.parse(context.options);
     await context.progress('processing', 'Menghapus metadata gambar.');
@@ -105,7 +105,7 @@ const imageStripMetadataAdapter: Adapter<ImageStripMetadataOptions> = {
     }
 
     const outputFormat = CLEANABLE_FORMATS[input.mime];
-    if (outputFormat === undefined) throw safeError(ErrorCode.UNSUPPORTED_TYPE);
+    if (outputFormat === undefined) throw safeError(ErrorCode.UNSUPPORTED_FORMAT);
     let sourceMetadata: SharpMetadata;
     try {
       sourceMetadata = await sharp(input.path, {
@@ -118,7 +118,7 @@ const imageStripMetadataAdapter: Adapter<ImageStripMetadataOptions> = {
     if (sourceMetadata.format !== outputFormat) throw safeError(ErrorCode.TYPE_MISMATCH);
     if (!validDimensions(sourceMetadata)) throw safeError(ErrorCode.CORRUPT_FILE);
     if (sourceMetadata.width * sourceMetadata.height > context.limits.maxImagePixels) {
-      throw safeError(ErrorCode.IMAGE_TOO_LARGE);
+      throw safeError(ErrorCode.RESOURCE_LIMIT);
     }
     if (context.signal.aborted) throw cancelled();
 

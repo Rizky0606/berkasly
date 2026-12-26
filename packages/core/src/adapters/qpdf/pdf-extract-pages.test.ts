@@ -93,12 +93,12 @@ describe('QPDF PDF extract-pages adapter', () => {
       if (command === 'qpdf' && args[0]?.endsWith('.pdf') && args[1] === '--pages') {
         const output = args.at(-1);
         if (output !== undefined) await writeFile(output, Buffer.from('%PDF-1.7\npartial\n'));
-        throw new AppError(ErrorCode.TIMEOUT, 'timeout');
+        throw new AppError(ErrorCode.ENGINE_TIMEOUT, 'timeout');
       }
       throw new Error('unexpected qpdf arguments');
     });
 
-    await expect(createQpdfPdfExtractPagesAdapter(executor).run(input.context)).rejects.toMatchObject({ code: ErrorCode.TIMEOUT });
+    await expect(createQpdfPdfExtractPagesAdapter(executor).run(input.context)).rejects.toMatchObject({ code: ErrorCode.ENGINE_TIMEOUT });
     await expect(stat(join(input.workDir, 'Laporan-extracted.pdf'))).rejects.toThrow();
   });
 });

@@ -11,6 +11,7 @@ import {
   HistoryIcon,
   HomeIcon,
   MoonIcon,
+  QueueIcon,
   SettingsIcon,
   SunIcon
 } from '../ui/Icons';
@@ -179,6 +180,7 @@ export default function AppShell({ children }: Readonly<{ children: ReactNode }>
   const isHistory = pathname.startsWith('/history') || pathname.startsWith('/jobs');
   const isCatalog = pathname.startsWith('/tools');
   const isSettings = pathname.startsWith('/settings');
+  const isOps = pathname.startsWith('/ops');
 
   return (
     <div className="app-shell">
@@ -191,6 +193,7 @@ export default function AppShell({ children }: Readonly<{ children: ReactNode }>
             <nav className="desktop-nav" aria-label={shellMessages.navigation}>
               <NavLink href="/" current={isHome} onNavigate={noop}>{shellMessages.nav.home}</NavLink>
               <NavLink href="/history" current={isHistory} onNavigate={noop}>{shellMessages.nav.history}</NavLink>
+              <NavLink href="/ops" current={isOps} onNavigate={noop}>{shellMessages.nav.ops}</NavLink>
               <NavLink href="/#katalog-alat" current={isCatalog} onNavigate={noop}>{shellMessages.nav.catalog}</NavLink>
               <NavLink href="/settings" current={isSettings} onNavigate={noop}>{shellMessages.nav.settings}</NavLink>
             </nav>
@@ -218,6 +221,7 @@ export default function AppShell({ children }: Readonly<{ children: ReactNode }>
       >
         <BottomNavLink href="/" label={shellMessages.nav.home} icon={<HomeIcon size={19} />} current={isHome} />
         <BottomNavLink href="/history" label={shellMessages.nav.history} icon={<HistoryIcon size={19} />} current={isHistory} />
+        <BottomNavLink href="/ops" label={shellMessages.nav.ops} icon={<QueueIcon size={19} />} current={isOps} />
         <BottomNavLink href="/#katalog-alat" label={shellMessages.nav.catalogShort} icon={<GridIcon size={19} />} current={isCatalog} />
         <BottomNavLink href="/settings" label={shellMessages.nav.settings} icon={<SettingsIcon size={19} />} current={isSettings} />
       </nav>

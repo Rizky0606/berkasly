@@ -1,5 +1,5 @@
 import { deflateRawSync } from 'node:zlib';
-import { mkdtemp, mkdir, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -23,10 +23,29 @@ describe('archive zip extract adapter', () => {
     const root = await mkdtemp(join(tmpdir(), 'berkasly-zip-extract-'));
     try {
       const workDir = join(root, 'work'); await mkdir(workDir); const input = join(root, 'bad.zip');
-      const name = Buffer.from('../escape.txt'); const data = Buffer.from('x'); const local = Buffer.concat([Buffer.from([0x50, 0x4b, 3, 4]), Buffer.from([20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, name.length, 0, 0, 0]), name, data]);
-      await writeFile(input, local);
-      await expect(archiveZipExtractAdapter.run(contextFor(input, workDir, local.length))).rejects.toMatchObject({ code: ErrorCode.CORRUPT_FILE });
+      const zip = zipWithEntry('../escape.txt', Buffer.from('x'), 0);
+      await writeFile(input, zip);
+      await expect(archiveZipExtractAdapter.run(contextFor(input, workDir, zip.length))).rejects.toMatchObject({ code: ErrorCode.CORRUPT_FILE });
+      expect((await readdir(root)).sort()).toEqual(['bad.zip', 'work']);
+      await expect(readdir(workDir)).resolves.toEqual([]);
     } finally { await rm(root, { recursive: true, force: true }); }
+  });
+
+  it('streams a deflated nested file into a flattened output with the original contents', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'berkasly-zip-extract-'));
+    try {
+      const contents = Buffer.from('Isi dokumen arsip.');
+      const zip = zipWithEntry('folder/catatan.TXT', contents, 8);
+      const input = join(root, 'archive.zip');
+      await writeFile(input, zip);
+
+      const result = await archiveZipExtractAdapter.run(contextFor(input, join(root, 'work'), zip.length));
+      const [output] = result.outputs;
+      expect(output).toMatchObject({ suggestedName: 'catatan.TXT', mime: 'text/plain; charset=utf-8' });
+      await expect(readFile(output!.path)).resolves.toEqual(contents);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   it('rejects symlink entries without writing an output', async () => {
